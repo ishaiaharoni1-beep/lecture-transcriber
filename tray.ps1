@@ -12,6 +12,15 @@ using System.Runtime.InteropServices;
 public static class TrayNativeHelper {
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsIconic(IntPtr hWnd);
 }
 "@
 } catch {}
@@ -33,6 +42,7 @@ $ui = if ($isHebrew) {
         Restart      = "הפעל מחדש שירות"
         Exit         = "יציאה"
         Busy         = "תמלול ({0}%): {1}"
+        Paused       = "תמלול מושהה ({0}%): {1}"
         Error        = "תמלול הרצאות: שגיאה (לחץ לפרטים)"
         Queued       = "תמלול הרצאות: {0} קבצים בתור"
         Idle         = "תמלול הרצאות: פעיל וממתין לקבצים"
@@ -54,6 +64,7 @@ $ui = if ($isHebrew) {
         Restart      = "Restart Service"
         Exit         = "Exit"
         Busy         = "Transcribing ({0}%): {1}"
+        Paused       = "Paused ({0}%): {1}"
         Error        = "Lecture Transcriber: Error (click for details)"
         Queued       = "Lecture Transcriber: {0} file(s) queued"
         Idle         = "Lecture Transcriber: Active & waiting"
@@ -95,11 +106,65 @@ if (Test-Path $envFile) {
 $dashboardUrl = "http://127.0.0.1:$port"
 $statusUrl = "$dashboardUrl/api/status"
 
+function Resolve-AppBrowser {
+    $candidates = @(
+        "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        "C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        (Join-Path $env:LOCALAPPDATA "Microsoft\Edge\Application\msedge.exe"),
+        "C:\Program Files\Google\Chrome\Application\chrome.exe",
+        "C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        (Join-Path $env:LOCALAPPDATA "Google\Chrome\Application\chrome.exe"),
+        "C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+        (Join-Path $env:LOCALAPPDATA "BraveSoftware\Brave-Browser\Application\brave.exe")
+    )
+    foreach ($p in $candidates) {
+        if ($p -and (Test-Path -LiteralPath $p)) { return $p }
+    }
+    return $null
+}
+
+function Open-DashboardApp {
+    # Focus existing standalone app window if already open
+    try {
+        $existing = Get-Process -Name msedge, chrome, brave -ErrorAction SilentlyContinue | Where-Object {
+            $_.MainWindowHandle -ne [IntPtr]::Zero -and (
+                $_.MainWindowTitle -like "*Lecture Transcriber*" -or
+                $_.MainWindowTitle -like "*תמלול הרצאות*"
+            )
+        } | Select-Object -First 1
+        if ($existing) {
+            if ([TrayNativeHelper]::IsIconic($existing.MainWindowHandle)) {
+                [TrayNativeHelper]::ShowWindow($existing.MainWindowHandle, 9) | Out-Null
+            }
+            [TrayNativeHelper]::SetForegroundWindow($existing.MainWindowHandle) | Out-Null
+            return
+        }
+    } catch {}
+
+    $browser = Resolve-AppBrowser
+    if ($browser) {
+        try {
+            $profileDir = Join-Path $env:LOCALAPPDATA "LectureTranscriber\AppProfile"
+            if (-not (Test-Path -LiteralPath $profileDir)) {
+                New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
+            }
+            $firstRunSentinel = Join-Path $profileDir "First Run"
+            if (-not (Test-Path -LiteralPath $firstRunSentinel)) {
+                New-Item -ItemType File -Path $firstRunSentinel -Force | Out-Null
+            }
+            $argString = "--app=`"$dashboardUrl`" --window-size=1100,780 --no-first-run --no-default-browser-check --user-data-dir=`"$profileDir`""
+            Start-Process -FilePath $browser -ArgumentList $argString
+            return
+        } catch {}
+    }
+    Start-Process $dashboardUrl
+}
+
 $createdNew = $false
 $mutex = New-Object System.Threading.Mutex($true, "Local\LectureTranscriberTrayMutex", [ref]$createdNew)
 if (-not $createdNew) {
     if ($OpenDashboard) {
-        Start-Process $dashboardUrl
+        Open-DashboardApp
     }
     exit 0
 }
@@ -178,7 +243,7 @@ if ($OpenDashboard) {
     for ($i = 0; $i -lt 20; $i++) {
         try {
             $null = Invoke-RestMethod -Uri $statusUrl -TimeoutSec 1 -ErrorAction Stop
-            Start-Process $dashboardUrl
+            Open-DashboardApp
             break
         } catch {
             Start-Sleep -Milliseconds 300
@@ -195,7 +260,7 @@ $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
 $itemOpen = New-Object System.Windows.Forms.ToolStripMenuItem($ui.OpenDash)
 $itemOpen.Font = New-Object System.Drawing.Font($itemOpen.Font, [System.Drawing.FontStyle]::Bold)
-$itemOpen.Add_Click({ Start-Process $dashboardUrl })
+$itemOpen.Add_Click({ Open-DashboardApp })
 
 $itemSettings = New-Object System.Windows.Forms.ToolStripMenuItem($ui.Settings)
 $itemSettings.Add_Click({
@@ -274,7 +339,7 @@ $notifyIcon.ContextMenuStrip = $menu
 $notifyIcon.Add_MouseClick({
     param($sender, $e)
     if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
-        Start-Process $dashboardUrl
+        Open-DashboardApp
     }
 })
 
@@ -295,6 +360,9 @@ $timer.Add_Tick({
         if ($s.state -eq "processing") {
             $pct = [math]::Round([double]$s.percent)
             $tip = [string]::Format($ui.Busy, $pct, $s.currentFile)
+        } elseif ($s.state -eq "paused") {
+            $pct = [math]::Round([double]$s.percent)
+            $tip = [string]::Format($ui.Paused, $pct, $s.currentFile)
         } elseif ($s.state -eq "error") {
             $tip = $ui.Error
         } else {

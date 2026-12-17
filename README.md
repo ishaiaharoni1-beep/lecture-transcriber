@@ -11,7 +11,7 @@ A lightweight, standalone Node.js background service that watches a folder for *
   - `smart`: Clean formatted prose without speaker diarization.
 - **Structured Markdown Output & 1-Click PDF Export:** Saves `<filename> - Transcript.md` atomically with an executive summary, key topics, definitions/theorems, and full transcript. Use **`export_pdf.vbs`** (Windows), **`mac_export_pdf.command`** (macOS), or the **`Export Transcript to PDF`** shortcut in your watch folder to convert one or more `.md` transcripts into clean, print-ready PDFs (with automatic Hebrew RTL / English LTR layout).
 - **Safe Trash Handling:** Original recordings are moved to Trash / Recycle Bin *only* after the `.md` file is written and verified. On any error, the original file is preserved.
-- **Native System Tray & Live Web Dashboard:** Zero black CMD windows on Windows (`start_transcriber.vbs`), live progress bar with **estimated time remaining (ETA)**, queue view, exact API token counters, settings panel (API key, models, folder picker), and **1-click GitHub updates** (`🔄 Check for Updates`).
+- **Standalone Desktop Control Panel & System Tray:** Opens in its own dedicated App Window with the application icon (no browser tabs or black CMD windows). Features a clean Dark/Light studio interface (auto Hebrew RTL / English LTR), live progress bar with **estimated time remaining (ETA)**, **Pause / Resume / Cancel** job controls (cancelling safely preserves your original recording), queue view, exact API token counters, settings panel (API key, live model discovery, folder picker), and **1-click GitHub updates**.
 - **Resource-Friendly Idle Auto-Shutdown:** Automatically shuts down after 60 minutes with no new files (configurable). Creates one-click **`Start Transcriber`** and **`Export Transcript to PDF`** shortcuts inside your watch folder.
 
 ---
@@ -25,19 +25,19 @@ A lightweight, standalone Node.js background service that watches a folder for *
 ### Windows
 1. Download or clone this repository and double-click **`install.bat`**.
 2. Double-click **`settings.vbs`** to paste your Gemini API key, pick your watch folder, and choose your preferred models/diarization mode.
-3. Double-click **`start_transcriber.vbs`** — a blue waveform icon appears in the Windows System Tray and the live dashboard opens at `http://127.0.0.1:4789`.
+3. Double-click **`start_transcriber.vbs`** — a blue waveform icon appears in the Windows System Tray and the Control Panel opens in its own standalone App Window (`http://127.0.0.1:4789`).
 4. *(Optional)* Double-click **`export_pdf.vbs`** (or **`Export Transcript to PDF`** inside your watch folder) anytime to convert transcripts to PDF.
 5. *(Optional)* Run **`install_autostart.bat`** to start silently on Windows boot.
 
 ### macOS
 1. Right-click **`mac_install.command`** → **Open** (first time only).
-2. In the browser dashboard that opens (`http://127.0.0.1:4789`), expand **⚙️ Settings**, paste your Gemini API key, click **Browse...** to select your watch folder, and click **Save & Apply**.
+2. In the Control Panel window that opens (`http://127.0.0.1:4789`), open the **Settings** tab, paste your Gemini API key, click **Browse...** to select your watch folder, and click **Save & Apply**.
 3. Use **`mac_start.command`** (or **`Start Transcriber.command`** in your watch folder) to launch anytime, **`mac_export_pdf.command`** (or **`Export Transcript to PDF.command`**) to export PDFs, or **`mac_autostart.command`** to start on login.
 
 ---
 
 ## Updating
-Click **🔄 Check for Updates** in the top-right corner of the dashboard (`http://127.0.0.1:4789`). Updates download directly from GitHub while strictly preserving your `.env` file and `usage_stats.json`.
+Click **Updates** in the top bar of the Control Panel (`http://127.0.0.1:4789`) or **Check for Updates** in the System Tray menu. Updates download directly from GitHub while strictly preserving your `.env` file and `usage_stats.json`.
 
 ## Running Tests
 ```bash

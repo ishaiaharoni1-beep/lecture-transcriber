@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import {
@@ -13,6 +13,7 @@ import {
 import { Logger } from './src/logger.js';
 import { ProgressTracker } from './src/progress.js';
 import { DashboardServer } from './src/dashboardServer.js';
+import { getAppIconIco } from './src/appIconPng.js';
 import { GeminiTranscriber, fetchAvailableModels } from './src/transcriber.js';
 import { LectureWatcher } from './src/watcher.js';
 import { checkForUpdates, applyUpdate } from './src/updater.js';
@@ -20,6 +21,46 @@ import { checkForUpdates, applyUpdate } from './src/updater.js';
 const execFileAsync = promisify(execFile);
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SESSION_TOKEN_FILE = path.join(APP_DIR, '.session_token');
+
+function getAppVersion() {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'package.json'), 'utf8'));
+    if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) {
+      return pkg.version.trim();
+    }
+  } catch {
+    // Fallback below
+  }
+  return '1.5.0';
+}
+
+function launchPdfExporter(logger) {
+  try {
+    if (process.platform === 'win32') {
+      const child = spawn('wscript.exe', [path.join(APP_DIR, 'export_pdf.vbs')], {
+        cwd: APP_DIR,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+      return { launched: true };
+    }
+    if (process.platform === 'darwin') {
+      const child = spawn('open', [path.join(APP_DIR, 'mac_export_pdf.command')], {
+        cwd: APP_DIR,
+        detached: true,
+        stdio: 'ignore',
+      });
+      child.unref();
+      return { launched: true };
+    }
+    return { launched: false, message: 'Interactive PDF picker is only available on Windows and macOS.' };
+  } catch (err) {
+    logger?.warn(`Could not launch PDF exporter: ${err.message}`);
+    return { launched: false, message: err.message };
+  }
+}
 
 function maskApiKey(key) {
   if (!key || key === 'your_gemini_api_key_here') return '';
@@ -49,6 +90,13 @@ async function ensureLaunchShortcutInWatchDir(watchDir, logger) {
   }
   if (process.platform !== 'win32') return;
   try {
+    const appIconPath = path.join(APP_DIR, 'app.ico');
+    try {
+      fs.writeFileSync(appIconPath, getAppIconIco());
+    } catch {
+      // Non-fatal; fallback to shell32 icon below
+    }
+
     const shortcutPath = path.join(watchDir, 'Start Transcriber.lnk');
     const vbsPath = path.join(APP_DIR, 'start_tray.vbs');
     const pdfShortcutPath = path.join(watchDir, 'Export Transcript to PDF.lnk');
@@ -61,7 +109,7 @@ async function ensureLaunchShortcutInWatchDir(watchDir, logger) {
       "$s.TargetPath = 'wscript.exe';",
       '$s.Arguments = \'"\' + $env:LT_VBS_PATH + \'"\';',
       '$s.WorkingDirectory = $env:LT_APP_DIR;',
-      "$s.IconLocation = 'shell32.dll,168';",
+      'if ($env:LT_APP_ICON -and (Test-Path $env:LT_APP_ICON)) { $s.IconLocation = "$($env:LT_APP_ICON),0" } else { $s.IconLocation = \'shell32.dll,168\' };',
       "$s.Description = 'Launch Automatic Lecture Transcriber and Dashboard';",
       '$s.Save();',
       '$p = $ws.CreateShortcut($env:LT_PDF_SHORTCUT_PATH);',
@@ -81,6 +129,7 @@ async function ensureLaunchShortcutInWatchDir(watchDir, logger) {
         LT_PDF_SHORTCUT_PATH: pdfShortcutPath,
         LT_PDF_VBS_PATH: pdfVbsPath,
         LT_APP_DIR: APP_DIR,
+        LT_APP_ICON: appIconPath,
       },
     });
     logger?.info(`Watch-folder shortcuts ready: ${shortcutPath}, ${pdfShortcutPath}`);
@@ -186,10 +235,15 @@ async function main() {
 
   dashboard = new DashboardServer({
     port: config.dashboardPort,
+    appVersion: getAppVersion(),
     progress,
     logger,
     sessionTokenFile: SESSION_TOKEN_FILE,
     onShutdown: shutdown,
+    onPauseJob: () => watcher.pause(),
+    onResumeJob: () => watcher.resume(),
+    onCancelJob: () => watcher.cancelCurrentJob(),
+    onExportPdf: () => launchPdfExporter(logger),
     getSettings: () => ({
       watchDir: watcher.watchDir,
       idleTimeoutMinutes: watcher.idleTimeoutMinutes,

@@ -7,4 +7,5 @@ watcher.log.1
 tray.log
 .installed_commit
 *.tmp
+app.ico
 inbox/

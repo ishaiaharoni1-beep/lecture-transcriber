@@ -228,3 +228,160 @@ test('LectureWatcher detects newly saved video, creates .md, and trashes video',
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('LectureWatcher pause() and resume() suspend active job and complete cleanly', async () => {
+  const { ProgressTracker } = await import('../src/progress.js');
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'watcher-pause-'));
+  const progress = new ProgressTracker({ enableNotifications: false });
+  const trashed = [];
+  let reachedBarrier = false;
+  let resumedAfterBarrier = false;
+
+  const mockTranscriber = {
+    async transcribeAndSummarize({ lectureTitle, jobControl }) {
+      reachedBarrier = true;
+      // Give the test a brief moment to invoke pause()
+      await new Promise((r) => setTimeout(r, 80));
+      await jobControl.waitIfPaused();
+      jobControl.checkCancelled();
+      resumedAfterBarrier = true;
+      return {
+        markdown: `# ${lectureTitle}\n\n## Summary\nPaused and resumed cleanly.\n\n## Transcript\n[00:00] Complete lecture text after resuming.`,
+        usage: null,
+      };
+    },
+  };
+  const mockExtract = async (_v, outDir) => {
+    const chunkPath = path.join(outDir, 'chunk_01.aac');
+    fs.writeFileSync(chunkPath, Buffer.alloc(32, 0xff));
+    return {
+      chunks: [{ index: 1, path: chunkPath, startSec: 0, endSec: 60, mimeType: 'audio/aac' }],
+      totalDurationSec: 60,
+      method: 'mock',
+    };
+  };
+
+  const watcher = new LectureWatcher({
+    watchDir: tempDir,
+    stabilitySeconds: 0.05,
+    pollIntervalMs: 20,
+    enableNotifications: false,
+    progress,
+    transcriber: mockTranscriber,
+    extractAudio: mockExtract,
+    moveToTrash: async (p) => {
+      trashed.push(p);
+      fs.unlinkSync(p);
+    },
+  });
+
+  try {
+    await watcher.start();
+    const videoPath = path.join(tempDir, 'Lecture Pause.mp4');
+    fs.writeFileSync(videoPath, Buffer.alloc(512, 5));
+
+    // Wait until transcription enters the barrier
+    const deadline1 = Date.now() + 3000;
+    while (Date.now() < deadline1 && !reachedBarrier) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.equal(reachedBarrier, true);
+
+    const pRes = watcher.pause();
+    assert.equal(pRes.paused, true);
+    assert.equal(progress.getSnapshot().state, 'paused');
+
+    // Confirm it stays paused and does not advance past barrier
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(resumedAfterBarrier, false);
+
+    const rRes = watcher.resume();
+    assert.equal(rRes.paused, false);
+
+    const expectedMd = getOutputMarkdownPath(videoPath);
+    const deadline2 = Date.now() + 3000;
+    while (Date.now() < deadline2 && (!fs.existsSync(expectedMd) || trashed.length === 0)) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    assert.equal(resumedAfterBarrier, true);
+    assert.equal(fs.existsSync(expectedMd), true);
+    assert.deepEqual(trashed, [videoPath]);
+  } finally {
+    await watcher.stop();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('LectureWatcher cancelCurrentJob() aborts job, preserves original video, and logs cancelled', async () => {
+  const { ProgressTracker } = await import('../src/progress.js');
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'watcher-cancel-'));
+  const progress = new ProgressTracker({ enableNotifications: false });
+  const trashed = [];
+  let inJob = false;
+
+  const mockTranscriber = {
+    async transcribeAndSummarize({ jobControl }) {
+      inJob = true;
+      for (let i = 0; i < 40; i++) {
+        await jobControl.waitIfPaused();
+        jobControl.checkCancelled();
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return { markdown: '# Should never be written', usage: null };
+    },
+  };
+  const mockExtract = async (_v, outDir) => {
+    const chunkPath = path.join(outDir, 'chunk_01.aac');
+    fs.writeFileSync(chunkPath, Buffer.alloc(32, 0xff));
+    return {
+      chunks: [{ index: 1, path: chunkPath, startSec: 0, endSec: 60, mimeType: 'audio/aac' }],
+      totalDurationSec: 60,
+      method: 'mock',
+    };
+  };
+
+  const watcher = new LectureWatcher({
+    watchDir: tempDir,
+    stabilitySeconds: 0.05,
+    pollIntervalMs: 20,
+    enableNotifications: false,
+    progress,
+    transcriber: mockTranscriber,
+    extractAudio: mockExtract,
+    moveToTrash: async (p) => {
+      trashed.push(p);
+      fs.unlinkSync(p);
+    },
+  });
+
+  try {
+    await watcher.start();
+    const videoPath = path.join(tempDir, 'Lecture Cancel.mp4');
+    fs.writeFileSync(videoPath, Buffer.alloc(512, 9));
+
+    const deadline1 = Date.now() + 3000;
+    while (Date.now() < deadline1 && !inJob) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.equal(inJob, true);
+
+    const cRes = watcher.cancelCurrentJob();
+    assert.equal(cRes.cancelled, true);
+
+    // Wait until watcher returns to idle
+    const deadline2 = Date.now() + 3000;
+    while (Date.now() < deadline2 && progress.getSnapshot().state !== 'idle') {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    assert.equal(progress.getSnapshot().state, 'idle');
+    assert.equal(fs.existsSync(videoPath), true, 'Original video MUST remain untouched after cancellation');
+    assert.equal(fs.existsSync(getOutputMarkdownPath(videoPath)), false, 'Cancelled job must not write .md');
+    assert.equal(trashed.length, 0, 'Cancelled job must never trash the video');
+    assert.equal(progress.getSnapshot().history[0]?.status, 'cancelled');
+  } finally {
+    await watcher.stop();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+

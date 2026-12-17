@@ -23,4 +23,27 @@ if ! curl -sf "$URL/api/status" >/dev/null 2>&1; then
   done
 fi
 
-open "$URL"
+PROFILE_DIR="$HOME/Library/Application Support/LectureTranscriber/AppProfile"
+APP_BROWSER=""
+for candidate in \
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" \
+  "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"; do
+  if [ -x "$candidate" ]; then
+    APP_BROWSER="$candidate"
+    break
+  fi
+done
+
+if [ -n "$APP_BROWSER" ]; then
+  mkdir -p "$PROFILE_DIR"
+  touch "$PROFILE_DIR/First Run"
+  nohup "$APP_BROWSER" \
+    --app="$URL" \
+    --window-size=1100,780 \
+    --no-first-run \
+    --no-default-browser-check \
+    --user-data-dir="$PROFILE_DIR" >/dev/null 2>&1 &
+else
+  open "$URL"
+fi

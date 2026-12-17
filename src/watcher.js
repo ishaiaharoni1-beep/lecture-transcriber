@@ -6,6 +6,7 @@ import trash from 'trash';
 import { isSupportedMediaFile } from './config.js';
 import { extractAudioChunks } from './mp4AacExtractor.js';
 import { ProgressTracker } from './progress.js';
+import { TranscriptionCancelledError } from './transcriber.js';
 
 const MIN_VALID_MARKDOWN_BYTES = 80;
 
@@ -48,7 +49,7 @@ function canOpenWithoutWriteLock(filePath) {
 
 export async function waitForFileReady(
   filePath,
-  { stabilitySeconds = 8, pollIntervalMs = 1000, maxWaitMs = 30 * 60 * 1000, logger = null } = {},
+  { stabilitySeconds = 8, pollIntervalMs = 1000, maxWaitMs = 30 * 60 * 1000, logger = null, jobControl = null } = {},
 ) {
   const requiredStableChecks = Math.max(1, Math.ceil((stabilitySeconds * 1000) / pollIntervalMs));
   let lastSize = -1;
@@ -56,6 +57,10 @@ export async function waitForFileReady(
   const startTime = Date.now();
 
   while (Date.now() - startTime < maxWaitMs) {
+    jobControl?.checkCancelled?.();
+    await jobControl?.waitIfPaused?.();
+    jobControl?.checkCancelled?.();
+
     if (!fs.existsSync(filePath)) {
       logger?.warn(`File disappeared before processing: ${filePath}`);
       return false;
@@ -96,6 +101,7 @@ export async function processVideoFile(
     logger = null,
     progress = null,
     queueFileNames = [],
+    jobControl = null,
     extractAudio = extractAudioChunks,
     moveToTrash = trash,
   },
@@ -107,17 +113,26 @@ export async function processVideoFile(
 
   progress?.startFile(fileName, queueFileNames);
   logger?.info(`Detected lecture recording: "${fileName}". Waiting for file write to complete...`);
-  const ready = await waitForFileReady(mediaPath, { stabilitySeconds, pollIntervalMs, logger });
-  if (!ready) {
-    return { status: 'skipped', reason: 'not_ready' };
-  }
 
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lecture-transcriber-'));
 
   try {
-    progress?.update({ percent: 5, stage: 'Preparing audio for transcription...' });
+    const ready = await waitForFileReady(mediaPath, { stabilitySeconds, pollIntervalMs, logger, jobControl });
+    if (!ready) {
+      return { status: 'skipped', reason: 'not_ready' };
+    }
+
+    jobControl?.checkCancelled?.();
+    await jobControl?.waitIfPaused?.();
+    jobControl?.checkCancelled?.();
+
+    progress?.update({ percent: 5, stage: 'Preparing audio for transcription...', phase: 'extracting' });
     logger?.info(`Preparing audio for "${fileName}"...`);
     const { chunks, totalDurationSec } = await extractAudio(mediaPath, tempDir, chunkMinutes, logger);
+
+    jobControl?.checkCancelled?.();
+    await jobControl?.waitIfPaused?.();
+    jobControl?.checkCancelled?.();
 
     if (!chunks || chunks.length === 0) {
       throw new Error(`No audio chunks could be extracted from "${fileName}".`);
@@ -126,6 +141,8 @@ export async function processVideoFile(
     progress?.update({
       percent: 12,
       stage: `Prepared ${chunks.length} audio chunk(s), starting transcription...`,
+      phase: 'extracting',
+      totalChunks: chunks.length,
     });
 
     const result = await transcriber.transcribeAndSummarize({
@@ -133,8 +150,11 @@ export async function processVideoFile(
       sourceFileName: fileName,
       chunks,
       totalDurationSec,
+      jobControl,
       onProgress: (info) => progress?.update(info),
     });
+
+    jobControl?.checkCancelled?.();
 
     const markdown = typeof result === 'string' ? result : result?.markdown;
     const usage = typeof result === 'object' ? result?.usage : null;
@@ -159,7 +179,7 @@ export async function processVideoFile(
       throw new Error('Final Markdown file verification failed; refusing to delete recording.');
     }
 
-    progress?.update({ percent: 98, stage: 'Moving original recording to Trash...' });
+    progress?.update({ percent: 98, stage: 'Moving original recording to Trash...', phase: 'saving' });
     logger?.info(`Saved transcript & summary to "${mdPath}". Moving original recording to Recycle Bin...`);
     let trashed = true;
     try {
@@ -179,6 +199,11 @@ export async function processVideoFile(
       } catch {
         // Ignore cleanup failure
       }
+    }
+    if (err instanceof TranscriptionCancelledError || err?.cancelled) {
+      progress?.cancelFile(fileName);
+      logger?.info(`Cancelled "${fileName}". Original recording was preserved untouched.`);
+      return { status: 'cancelled' };
     }
     progress?.failFile(fileName, err.message || String(err));
     logger?.error(`Failed to process "${fileName}". Original recording was preserved.`, err);
@@ -234,6 +259,9 @@ export class LectureWatcher {
     this.queue = [];
     this.trackedPaths = new Set();
     this.processing = false;
+    this.paused = false;
+    this._pauseResolvers = [];
+    this._currentJobCancelled = false;
     this.watcher = null;
     this.idleTimer = null;
     this.stopped = false;
@@ -253,14 +281,14 @@ export class LectureWatcher {
 
   _armIdleTimer() {
     this._clearIdleTimer();
-    if (this.stopped || this.processing || this.queue.length > 0 || !this.idleTimeoutMs || this.idleTimeoutMs <= 0) {
+    if (this.stopped || this.processing || this.paused || this.queue.length > 0 || !this.idleTimeoutMs || this.idleTimeoutMs <= 0) {
       return;
     }
     const deadline = Date.now() + this.idleTimeoutMs;
     this.progress.setIdleDeadline(deadline);
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
-      if (this.stopped || this.processing || this.queue.length > 0) return;
+      if (this.stopped || this.processing || this.paused || this.queue.length > 0) return;
       this.logger?.info(`No new files detected for ${this.idleTimeoutMinutes} minute(s). Shutting down to save resources.`);
       this.progress.markIdleShutdown(this.idleTimeoutMinutes);
       if (this.onIdleShutdown) {
@@ -268,6 +296,66 @@ export class LectureWatcher {
       }
     }, this.idleTimeoutMs);
     this.idleTimer.unref?.();
+  }
+
+  _releasePauseWaiters() {
+    const waiters = this._pauseResolvers.splice(0);
+    for (const resolve of waiters) resolve();
+  }
+
+  pause() {
+    if (this.paused) return { paused: true };
+    this.paused = true;
+    this._clearIdleTimer();
+    this.progress.setPaused(true);
+    this.logger?.info('Transcription paused by user. Completed chunks are preserved until resumed.');
+    return { paused: true };
+  }
+
+  resume() {
+    if (!this.paused) return { paused: false };
+    this.paused = false;
+    this.progress.setPaused(false);
+    this._releasePauseWaiters();
+    this.logger?.info('Transcription resumed by user.');
+    this._drainQueue();
+    if (!this.processing) this._armIdleTimer();
+    return { paused: false };
+  }
+
+  cancelCurrentJob() {
+    if (!this.processing) {
+      return { cancelled: false, message: 'No active transcription to cancel.' };
+    }
+    this._currentJobCancelled = true;
+    // Unpause immediately so a paused job aborts right away
+    if (this.paused) {
+      this.paused = false;
+      this.progress.setPaused(false);
+    }
+    this._releasePauseWaiters();
+    this.logger?.info('Cancellation requested by user for the active transcription job.');
+    return { cancelled: true };
+  }
+
+  _createJobControl() {
+    return {
+      isPaused: () => this.paused,
+      isCancelled: () => this._currentJobCancelled || this.stopped,
+      checkCancelled: () => {
+        if (this._currentJobCancelled || this.stopped) {
+          throw new TranscriptionCancelledError();
+        }
+      },
+      waitIfPaused: async () => {
+        while (this.paused && !this._currentJobCancelled && !this.stopped) {
+          await new Promise((resolve) => this._pauseResolvers.push(resolve));
+        }
+        if (this._currentJobCancelled || this.stopped) {
+          throw new TranscriptionCancelledError();
+        }
+      },
+    };
   }
 
   setIdleTimeoutMinutes(minutes) {
@@ -298,19 +386,24 @@ export class LectureWatcher {
     this.queue.push(resolved);
     this.progress.setQueue(this._queueNames());
     this.logger?.info(`Queued recording for transcription: "${path.basename(resolved)}" (queue size: ${this.queue.length})`);
-    this._drainQueue();
+    if (!this.paused) {
+      this._drainQueue();
+    }
     return true;
   }
 
   async _drainQueue() {
-    if (this.processing || this.stopped) return;
+    if (this.processing || this.stopped || this.paused) return;
     this.processing = true;
     this._clearIdleTimer();
 
     try {
       while (this.queue.length > 0 && !this.stopped) {
+        if (this.paused) break;
         const nextFile = this.queue.shift();
         this.progress.setQueue(this._queueNames());
+        this._currentJobCancelled = false;
+        const jobControl = this._createJobControl();
         try {
           await processVideoFile(nextFile, {
             transcriber: this.transcriber,
@@ -321,10 +414,12 @@ export class LectureWatcher {
             logger: this.logger,
             progress: this.progress,
             queueFileNames: this._queueNames(),
+            jobControl,
             extractAudio: this.extractAudio,
             moveToTrash: this.moveToTrash,
           });
         } finally {
+          this._currentJobCancelled = false;
           this.trackedPaths.delete(nextFile);
         }
       }
@@ -384,6 +479,9 @@ export class LectureWatcher {
 
   async stop() {
     this.stopped = true;
+    this.paused = false;
+    this._currentJobCancelled = true;
+    this._releasePauseWaiters();
     this._clearIdleTimer();
     if (this.watcher) {
       await this.watcher.close();
