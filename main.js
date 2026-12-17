@@ -7,6 +7,7 @@ import {
   loadConfig,
   updateEnvFile,
   normalizeTranscribeMode,
+  normalizeModelId,
   isDangerousWatchDir,
   isValidModelId,
 } from './src/config.js';
@@ -275,7 +276,7 @@ async function main() {
       }
 
       if (typeof body.transcribeModel === 'string' && body.transcribeModel.trim()) {
-        const m = body.transcribeModel.trim();
+        const m = normalizeModelId(body.transcribeModel, '');
         if (!isValidModelId(m)) {
           throw Object.assign(new Error('Invalid transcription model ID.'), { statusCode: 400 });
         }
@@ -286,7 +287,7 @@ async function main() {
       }
 
       if (typeof body.summaryModel === 'string' && body.summaryModel.trim()) {
-        const m = body.summaryModel.trim();
+        const m = normalizeModelId(body.summaryModel, '');
         if (!isValidModelId(m)) {
           throw Object.assign(new Error('Invalid summary model ID.'), { statusCode: 400 });
         }

@@ -851,11 +851,16 @@ $BtnSave.Add_Click({
     if ($idleVal -lt 0) { $idleVal = 0 }
     if ($idleVal -gt 1440) { $idleVal = 1440 }
 
+    $trModelClean = (($CmbTr.Text.Trim() -replace '^models/', '').ToLower() -replace '\s+', '-' -replace '-+', '-')
+    $sumModelClean = (($CmbSum.Text.Trim() -replace '^models/', '').ToLower() -replace '\s+', '-' -replace '-+', '-')
+    if (-not $trModelClean) { $trModelClean = "gemini-transcribe-1" }
+    if (-not $sumModelClean) { $sumModelClean = "gemini-3.5-flash-lite" }
+
     Save-EnvMap $envFile @{
         "GEMINI_API_KEY"       = $finalKey
         "WATCH_DIR"            = $newDir
-        "TRANSCRIBE_MODEL"     = $CmbTr.Text.Trim()
-        "SUMMARY_MODEL"        = $CmbSum.Text.Trim()
+        "TRANSCRIBE_MODEL"     = $trModelClean
+        "SUMMARY_MODEL"        = $sumModelClean
         "TRANSCRIBE_MODE"      = $modeVal
         "IDLE_TIMEOUT_MINUTES" = [string]$idleVal
     }

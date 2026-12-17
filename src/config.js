@@ -92,6 +92,16 @@ export function isDangerousWatchDir(dirPath) {
   return blocked.includes(target);
 }
 
+export function normalizeModelId(raw, fallback = 'gemini-transcribe-1') {
+  const cleaned = String(raw || '')
+    .replace(/^models\//i, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-');
+  return cleaned || fallback;
+}
+
 export function normalizeTranscribeMode(raw) {
   const val = String(raw || 'smart').trim().toLowerCase();
   if (val === 'verbatim') return 'diarize_verbatim';
@@ -111,8 +121,8 @@ export function loadConfig(envPath = undefined) {
   const idleTimeoutMinutes = Math.max(0, Number.parseInt(process.env.IDLE_TIMEOUT_MINUTES ?? '60', 10));
   const watchRecursive = String(process.env.WATCH_RECURSIVE || 'true').toLowerCase() === 'true';
 
-  const transcribeModel = (process.env.TRANSCRIBE_MODEL || 'gemini-transcribe-1').trim();
-  const summaryModel = (process.env.SUMMARY_MODEL || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+  const transcribeModel = normalizeModelId(process.env.TRANSCRIBE_MODEL, 'gemini-transcribe-1');
+  const summaryModel = normalizeModelId(process.env.SUMMARY_MODEL || process.env.GEMINI_MODEL, 'gemini-3.5-flash-lite');
   const transcribeMode = normalizeTranscribeMode(process.env.TRANSCRIBE_MODE || 'smart');
   const languageCodes = parseCsvList(process.env.LANGUAGE_CODES || 'he-IL,en-US');
   const customVocabulary = parseCsvList(process.env.CUSTOM_VOCABULARY || '');
