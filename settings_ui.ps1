@@ -2,13 +2,23 @@
 Add-Type -AssemblyName PresentationCore
 Add-Type -AssemblyName WindowsBase
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $envFile = Join-Path $scriptDir ".env"
 $exampleFile = Join-Path $scriptDir ".env.example"
+$pkgFile = Join-Path $scriptDir "package.json"
 
 if (-not (Test-Path $envFile) -and (Test-Path $exampleFile)) {
     Copy-Item $exampleFile $envFile
+}
+
+$appVersion = "1.1.1"
+if (Test-Path $pkgFile) {
+    try {
+        $pkgObj = Get-Content -Raw -Encoding UTF8 $pkgFile | ConvertFrom-Json
+        if ($pkgObj.version) { $appVersion = $pkgObj.version }
+    } catch {}
 }
 
 function Read-EnvMap($path) {
@@ -46,6 +56,40 @@ function Save-EnvMap($path, $updates) {
     [System.IO.File]::WriteAllLines($path, $newLines, (New-Object System.Text.UTF8Encoding($false)))
 }
 
+function New-AppIconImageSource {
+    $bmp = New-Object System.Drawing.Bitmap(64, 64)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.Clear([System.Drawing.Color]::Transparent)
+
+    $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 56, 139, 253))
+    $g.FillEllipse($bgBrush, 2, 2, 60, 60)
+
+    $barBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+    $g.FillRectangle($barBrush, 16, 26, 6, 12)
+    $g.FillRectangle($barBrush, 26, 16, 6, 32)
+    $g.FillRectangle($barBrush, 36, 22, 6, 20)
+    $g.FillRectangle($barBrush, 46, 28, 6, 8)
+
+    $g.Dispose()
+    $bgBrush.Dispose()
+    $barBrush.Dispose()
+
+    $ms = New-Object System.IO.MemoryStream
+    $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+    $ms.Position = 0
+
+    $img = New-Object System.Windows.Media.Imaging.BitmapImage
+    $img.BeginInit()
+    $img.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+    $img.StreamSource = $ms
+    $img.EndInit()
+    $img.Freeze()
+    $ms.Dispose()
+    return $img
+}
+
 $envMap = Read-EnvMap $envFile
 $currentKey        = if ($envMap.ContainsKey("GEMINI_API_KEY"))       { $envMap["GEMINI_API_KEY"] }       else { "" }
 $currentDir        = if ($envMap.ContainsKey("WATCH_DIR"))            { $envMap["WATCH_DIR"] }            else { Join-Path $scriptDir "inbox" }
@@ -53,6 +97,7 @@ $currentIdle       = if ($envMap.ContainsKey("IDLE_TIMEOUT_MINUTES")) { $envMap[
 $currentTranscribe = if ($envMap.ContainsKey("TRANSCRIBE_MODEL"))     { $envMap["TRANSCRIBE_MODEL"] }     else { "gemini-transcribe-1" }
 $currentSummary    = if ($envMap.ContainsKey("SUMMARY_MODEL"))        { $envMap["SUMMARY_MODEL"] }        else { "gemini-3.5-flash-lite" }
 $currentMode       = if ($envMap.ContainsKey("TRANSCRIBE_MODE"))      { $envMap["TRANSCRIBE_MODE"] }      else { "diarize_smart" }
+$dashboardPort     = if ($envMap.ContainsKey("DASHBOARD_PORT"))       { $envMap["DASHBOARD_PORT"] }       else { "4789" }
 
 $uiLang = [System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName
 $regLang = [System.Globalization.CultureInfo]::CurrentCulture.TwoLetterISOLanguageName
@@ -60,10 +105,12 @@ $script:isHebrew = ($uiLang -eq 'he') -or ($regLang -eq 'he')
 
 $STRINGS = @{
     en = @{
-        WindowTitle  = "Settings – Automatic Lecture Transcriber"
+        WindowTitle  = "Settings – Automatic Lecture Transcriber (v$appVersion)"
         HeaderTitle  = "Automatic Lecture Transcriber"
-        HeaderSub    = "Configure API key, hot folder, models, and speaker diarization"
+        HeaderSub    = "v$appVersion · Configure API key, hot folder, models, and speaker diarization"
         LangBtn      = "עברית"
+        UpdateBtn    = "Check for Updates"
+        CheckingBtn  = "Checking..."
         ApiKeyLbl    = "Gemini API Key (free at aistudio.google.com/apikey)"
         ClearBtn     = "Clear Key"
         ShowBtn      = "Show"
@@ -71,8 +118,8 @@ $STRINGS = @{
         DirLbl       = "Watch Folder (hot folder for video & audio)"
         BrowseBtn    = "Browse..."
         BrowseDesc   = "Select watch folder for automatic transcription"
-        TrLbl        = "Transcription Model (select or type any model ID)"
-        SumLbl       = "Summary Model (select or type any model ID)"
+        TrLbl        = "Transcription Model"
+        SumLbl       = "Summary Model"
         ModeLbl      = "Transcription & Speaker Diarization Mode"
         Mode0        = "Hybrid (Recommended): Speaker Diarization + Light Cleanup"
         Mode1        = "Speaker Diarization + Timestamps (Verbatim)"
@@ -84,12 +131,19 @@ $STRINGS = @{
         ClearedTitle = "Clear API Key"
         SavedMsg     = "Settings saved! If the service is already running, right-click the tray icon and choose 'Restart Service'."
         SavedTitle   = "Saved"
+        UpToDate     = "You are up to date! (v{0} · {1})"
+        UpdateAsk    = "Update available (v{0} · {1}):`n{2}`n`nInstall now? Your .env and usage history will be preserved."
+        UpdateDone   = "Updated to {0}! Right-click the tray icon -> 'Restart Service' to apply."
+        UpdateTitle  = "Updates"
+        SrvStopped   = "The background service is not running. Start the transcriber first to use 1-click updates."
     }
     he = @{
-        WindowTitle  = "הגדרות – תמלול הרצאות אוטומטי"
+        WindowTitle  = "הגדרות – תמלול הרצאות אוטומטי (v$appVersion)"
         HeaderTitle  = "תמלול הרצאות אוטומטי"
-        HeaderSub    = "הגדרת מפתח API, תיקיית מעקב, מודלים וחלוקה לדוברים"
+        HeaderSub    = "גרסה v$appVersion · הגדרת מפתח API, תיקיית מעקב, מודלים וחלוקה לדוברים"
         LangBtn      = "EN"
+        UpdateBtn    = "בדוק עדכונים"
+        CheckingBtn  = "בודק..."
         ApiKeyLbl    = "מפתח Gemini API (חינם ב-aistudio.google.com/apikey)"
         ClearBtn     = "נקה לשיתוף"
         ShowBtn      = "הצג"
@@ -97,8 +151,8 @@ $STRINGS = @{
         DirLbl       = "תיקיית המעקב (תיקייה חמה לווידיאו ואודיו)"
         BrowseBtn    = "בחר תיקייה..."
         BrowseDesc   = "בחר תיקיית מעקב לתמלול אוטומטי"
-        TrLbl        = "מודל תמלול (בחר מהרשימה או הקלד שם מודל)"
-        SumLbl       = "מודל סיכום (בחר מהרשימה או הקלד שם מודל)"
+        TrLbl        = "מודל תמלול"
+        SumLbl       = "מודל סיכום"
         ModeLbl      = "מצב תמלול וחלוקה לדוברים"
         Mode0        = "משולב (מומלץ): חלוקה לדוברים + ניקוי קל"
         Mode1        = "חלוקה לדוברים + חותמות זמן (verbatim)"
@@ -110,6 +164,11 @@ $STRINGS = @{
         ClearedTitle = "ניקוי מפתח"
         SavedMsg     = "ההגדרות נשמרו בהצלחה! אם השירות כבר רץ ברקע, לחץ קליק ימני על האייקון במגש ובחר 'הפעל מחדש שירות'."
         SavedTitle   = "נשמר"
+        UpToDate     = "הגרסה שלך מעודכנת! (v{0} · {1})"
+        UpdateAsk    = "נמצא עדכון חדש (v{0} · {1}):`n{2}`n`nלהתקין עכשיו? ה-.env וההיסטוריה שלך יישמרו."
+        UpdateDone   = "העדכון הותקן בהצלחה ({0})! לחץ קליק ימני על האייקון במגש -> 'הפעל מחדש שירות'."
+        UpdateTitle  = "עדכונים"
+        SrvStopped   = "שירות הרקע אינו פועל כרגע. הפעל את התוכנה תחילה כדי להשתמש בעדכון בלחיצה."
     }
 }
 
@@ -117,7 +176,7 @@ $STRINGS = @{
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Settings – Automatic Lecture Transcriber"
-        Width="640" Height="620"
+        Width="660" Height="620"
         WindowStartupLocation="CenterScreen"
         ResizeMode="NoResize"
         Background="#0F172A"
@@ -151,6 +210,94 @@ $STRINGS = @{
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="FlowDirection" Value="LeftToRight"/>
         </Style>
+
+        <!-- Modern Dark ComboBoxItem -->
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Background" Value="#0F172A"/>
+            <Setter Property="Foreground" Value="#F1F5F9"/>
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="itemBd" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="itemBd" Property="Background" Value="#334155"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="itemBd" Property="Background" Value="#1D4ED8"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Modern Dark ComboBox -->
+        <Style TargetType="ComboBox" x:Key="DarkCombo">
+            <Setter Property="Foreground" Value="#F1F5F9"/>
+            <Setter Property="Background" Value="#0F172A"/>
+            <Setter Property="BorderBrush" Value="#334155"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <Border x:Name="comboBd" Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="6"/>
+                            <ToggleButton x:Name="ToggleButton" Focusable="False" ClickMode="Press"
+                                          IsChecked="{Binding Path=IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border Background="Transparent">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="30"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Path Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                      Data="M 0 0 L 4.5 5 L 9 0 Z" Fill="#94A3B8"/>
+                                            </Grid>
+                                        </Border>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False"
+                                              Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                              Margin="10,0,32,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                            <TextBox x:Name="PART_EditableTextBox" Visibility="Hidden"
+                                     Background="Transparent" Foreground="#F1F5F9" CaretBrush="#38BDF8"
+                                     BorderThickness="0" Padding="10,0,32,0" VerticalContentAlignment="Center"
+                                     IsReadOnly="{TemplateBinding IsReadOnly}"/>
+                            <Popup x:Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
+                                   AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
+                                <Border Background="#0F172A" BorderBrush="#475569" BorderThickness="1" CornerRadius="6"
+                                        MinWidth="{TemplateBinding ActualWidth}" MaxHeight="220" Margin="0,3,0,0">
+                                    <ScrollViewer SnapsToDevicePixels="True">
+                                        <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEditable" Value="True">
+                                <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="ContentSite" Property="Visibility" Value="Hidden"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="comboBd" Property="BorderBrush" Value="#38BDF8"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style TargetType="Button" x:Key="PrimaryBtn">
             <Setter Property="Background" Value="#38BDF8"/>
             <Setter Property="Foreground" Value="#0F172A"/>
@@ -233,14 +380,16 @@ $STRINGS = @{
         <!-- Header -->
         <Grid Grid.Row="0" Margin="0,0,0,16">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0">
-                <TextBlock x:Name="HeaderTitle" Text="Automatic Lecture Transcriber" Foreground="#F8FAFC" FontSize="20" FontWeight="Bold"/>
-                <TextBlock x:Name="HeaderSub" Text="Configure API key, hot folder, models, and speaker diarization" Foreground="#94A3B8" FontSize="12.5" Margin="0,3,0,0"/>
+            <Image x:Name="HeaderIcon" Grid.Column="0" Width="38" Height="38" Margin="0,0,12,0" VerticalAlignment="Center"/>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock x:Name="HeaderTitle" Foreground="#F8FAFC" FontSize="19" FontWeight="Bold"/>
+                <TextBlock x:Name="HeaderSub" Foreground="#94A3B8" FontSize="12" Margin="0,2,0,0"/>
             </StackPanel>
-            <Button x:Name="LangBtn" Grid.Column="1" Content="עברית" Style="{StaticResource SecondaryBtn}" VerticalAlignment="Top" Padding="12,6"/>
+            <Button x:Name="LangBtn" Grid.Column="2" Style="{StaticResource SecondaryBtn}" VerticalAlignment="Center" Padding="12,6"/>
         </Grid>
 
         <!-- Card Body -->
@@ -280,17 +429,17 @@ $STRINGS = @{
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0">
                         <TextBlock x:Name="LblTr" Style="{StaticResource FieldLabel}"/>
-                        <ComboBox x:Name="CmbTr" IsEditable="True" Height="34" FontSize="13" FlowDirection="LeftToRight"/>
+                        <ComboBox x:Name="CmbTr" Style="{StaticResource DarkCombo}" IsEditable="True" FlowDirection="LeftToRight"/>
                     </StackPanel>
                     <StackPanel Grid.Column="2">
                         <TextBlock x:Name="LblSum" Style="{StaticResource FieldLabel}"/>
-                        <ComboBox x:Name="CmbSum" IsEditable="True" Height="34" FontSize="13" FlowDirection="LeftToRight"/>
+                        <ComboBox x:Name="CmbSum" Style="{StaticResource DarkCombo}" IsEditable="True" FlowDirection="LeftToRight"/>
                     </StackPanel>
                 </Grid>
 
                 <!-- Speaker Diarization Mode -->
                 <TextBlock x:Name="LblMode" Style="{StaticResource FieldLabel}"/>
-                <ComboBox x:Name="CmbMode" Height="34" FontSize="13" Margin="0,0,0,14"/>
+                <ComboBox x:Name="CmbMode" Style="{StaticResource DarkCombo}" Margin="0,0,0,14"/>
 
                 <!-- Idle timeout -->
                 <Grid>
@@ -305,10 +454,18 @@ $STRINGS = @{
         </Border>
 
         <!-- Footer -->
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-            <Button x:Name="BtnClose" Style="{StaticResource SecondaryBtn}" Margin="0,0,10,0" MinWidth="95"/>
-            <Button x:Name="BtnSave" Style="{StaticResource PrimaryBtn}" MinWidth="145"/>
-        </StackPanel>
+        <Grid Grid.Row="2" Margin="0,16,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Button x:Name="BtnUpdate" Grid.Column="0" Style="{StaticResource SecondaryBtn}" MinWidth="135"/>
+            <StackPanel Grid.Column="2" Orientation="Horizontal">
+                <Button x:Name="BtnClose" Style="{StaticResource SecondaryBtn}" Margin="0,0,10,0" MinWidth="95"/>
+                <Button x:Name="BtnSave" Style="{StaticResource PrimaryBtn}" MinWidth="145"/>
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>
 "@
@@ -316,7 +473,12 @@ $STRINGS = @{
 $reader = New-Object System.Xml.XmlNodeReader $xaml
 $window = [Windows.Markup.XamlReader]::Load($reader)
 
+# Apply custom blue waveform icon to Window title bar, Windows Taskbar, and header
+$appIconImg = New-AppIconImageSource
+$window.Icon = $appIconImg
+
 $RootGrid     = $window.FindName("RootGrid")
+$HeaderIcon   = $window.FindName("HeaderIcon")
 $HeaderTitle  = $window.FindName("HeaderTitle")
 $HeaderSub    = $window.FindName("HeaderSub")
 $LangBtn      = $window.FindName("LangBtn")
@@ -336,12 +498,14 @@ $LblMode      = $window.FindName("LblMode")
 $CmbMode      = $window.FindName("CmbMode")
 $LblIdle      = $window.FindName("LblIdle")
 $TxtIdle      = $window.FindName("TxtIdle")
+$BtnUpdate    = $window.FindName("BtnUpdate")
 $BtnSave      = $window.FindName("BtnSave")
 $BtnClose     = $window.FindName("BtnClose")
 
+$HeaderIcon.Source = $appIconImg
+
 $MODE_VALUES = @("diarize_smart", "diarize_verbatim", "smart")
 
-# Initialize values
 $PwdApiKey.Password = $currentKey
 $TxtApiKey.Text = $currentKey
 $TxtDir.Text = $currentDir
@@ -365,6 +529,7 @@ function Apply-Language {
     $HeaderTitle.Text = $t.HeaderTitle
     $HeaderSub.Text = $t.HeaderSub
     $LangBtn.Content = $t.LangBtn
+    $BtnUpdate.Content = $t.UpdateBtn
     $LblApiKey.Text = $t.ApiKeyLbl
     $BtnClearKey.Content = $t.ClearBtn
     $BtnToggleKey.Content = if ($script:showingKey) { $t.HideBtn } else { $t.ShowBtn }
@@ -390,6 +555,35 @@ Apply-Language
 $LangBtn.Add_Click({
     $script:isHebrew = -not $script:isHebrew
     Apply-Language
+})
+
+$BtnUpdate.Add_Click({
+    $t = $STRINGS[(if ($script:isHebrew) { "he" } else { "en" })]
+    $BtnUpdate.IsEnabled = $false
+    $BtnUpdate.Content = $t.CheckingBtn
+    try {
+        $baseUrl = "http://127.0.0.1:$dashboardPort"
+        $res = Invoke-RestMethod -Uri "$baseUrl/api/update/check" -TimeoutSec 10 -ErrorAction Stop
+        if (-not $res.configured) {
+            [System.Windows.MessageBox]::Show($res.message, $t.UpdateTitle, "OK", "Information") | Out-Null
+        } elseif (-not $res.hasUpdate) {
+            $msg = [string]::Format($t.UpToDate, $res.remoteVersion, $res.remoteCommit)
+            [System.Windows.MessageBox]::Show($msg, $t.UpdateTitle, "OK", "Information") | Out-Null
+        } else {
+            $ask = [string]::Format($t.UpdateAsk, $res.remoteVersion, $res.remoteCommit, $res.commitMessage)
+            $choice = [System.Windows.MessageBox]::Show($ask, $t.UpdateTitle, "YesNo", "Question")
+            if ($choice -eq [System.Windows.MessageBoxResult]::Yes) {
+                $up = Invoke-RestMethod -Uri "$baseUrl/api/update/apply" -Method Post -TimeoutSec 60 -ErrorAction Stop
+                $doneMsg = [string]::Format($t.UpdateDone, $up.commit)
+                [System.Windows.MessageBox]::Show($doneMsg, $t.UpdateTitle, "OK", "Information") | Out-Null
+            }
+        }
+    } catch {
+        [System.Windows.MessageBox]::Show($t.SrvStopped, $t.UpdateTitle, "OK", "Warning") | Out-Null
+    } finally {
+        $BtnUpdate.IsEnabled = $true
+        $BtnUpdate.Content = $t.UpdateBtn
+    }
 })
 
 $BtnToggleKey.Add_Click({
