@@ -118,7 +118,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       font-size: 0.92rem;
     }
     table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--card-border); }
+    th, td { text-align: start; padding: 10px 8px; border-bottom: 1px solid var(--card-border); }
     th { color: var(--muted); font-weight: 600; }
     .badge-ok { color: var(--green); font-weight: 600; }
     .badge-err { color: var(--red); font-weight: 600; }
@@ -132,6 +132,8 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       font-size: 0.78rem;
       max-height: 260px;
       overflow: auto;
+      direction: ltr;
+      text-align: left;
       color: #cbd5e1;
       white-space: pre-wrap;
     }
@@ -143,6 +145,8 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       padding: 8px 12px;
       border-radius: 8px;
       border: 1px solid var(--card-border);
+      direction: ltr;
+      text-align: left;
       overflow-x: auto;
     }
     .error-box {
@@ -168,6 +172,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       padding: 9px 12px;
       font-size: 0.9rem;
     }
+    input[type="text"], input[type="password"] { direction: ltr; text-align: left; }
     button {
       background: var(--accent);
       color: #0f172a;
@@ -179,10 +184,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       cursor: pointer;
     }
     button:hover { opacity: 0.9; }
-    button.secondary {
-      background: #334155;
-      color: var(--text);
-    }
+    button.secondary { background: #334155; color: var(--text); }
     button.danger {
       background: rgba(239, 68, 68, 0.2);
       color: #fca5a5;
@@ -194,9 +196,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 <body>
   <div class="container">
     <header>
-      <h1>🎙️ Automatic Lecture Transcriber</h1>
+      <h1 id="appTitle">🎙️ Automatic Lecture Transcriber</h1>
       <div class="header-right">
         <span class="muted" id="idleCountdown"></span>
+        <button type="button" class="secondary" id="langBtn" style="padding: 6px 10px; font-size: 0.8rem;">🌐</button>
         <button type="button" class="secondary" id="updateBtn" style="padding: 6px 12px; font-size: 0.82rem;">🔄 Check for Updates</button>
         <div class="pill">
           <span id="statusDot" class="dot idle"></span>
@@ -209,10 +212,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 
     <section class="card">
       <h2>
-        <span>Current Job (Video &amp; Audio)</span>
+        <span data-i18n="currentJob">Current Job (Video &amp; Audio)</span>
         <span class="muted" id="elapsedText"></span>
       </h2>
-      <div id="currentFileLabel" style="font-size: 1.05rem; font-weight: 600;">No active file – waiting for new video or audio recordings</div>
+      <div id="currentFileLabel" style="font-size: 1.05rem; font-weight: 600;">No active file</div>
       <div class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
       <div class="progress-meta">
         <span id="stageText" class="muted">Idle</span>
@@ -223,65 +226,63 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 
     <section class="card">
       <h2>
-        <span>Queued Recordings</span>
-        <span class="muted" id="queueCount">0 files</span>
+        <span data-i18n="queuedTitle">Queued Recordings</span>
+        <span class="muted" id="queueCount">0</span>
       </h2>
-      <ul id="queueList" class="queue-list">
-        <li class="muted">No files waiting in queue.</li>
-      </ul>
+      <ul id="queueList" class="queue-list"></ul>
     </section>
 
     <section class="card">
       <h2>
-        <span>API Usage (Exact Server Token Counts)</span>
+        <span data-i18n="apiUsageTitle">API Usage (Exact Server Token Counts)</span>
         <span class="muted" id="activeModelsLabel">gemini-transcribe-1 + gemini-3.5-flash-lite</span>
       </h2>
       <div class="stats-grid">
         <div class="stat-box">
-          <div class="stat-label">Current Lecture Tokens</div>
+          <div class="stat-label" data-i18n="curTokensLbl">Current Lecture Tokens</div>
           <div class="stat-value" id="curTokens">0</div>
           <div class="stat-sub" id="curTokensSub">In: 0 | Out: 0</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">Total Cumulative Tokens</div>
+          <div class="stat-label" data-i18n="totTokensLbl">Total Cumulative Tokens</div>
           <div class="stat-value" id="totTokens">0</div>
           <div class="stat-sub" id="totTokensSub">In: 0 | Out: 0</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">Total API Requests</div>
+          <div class="stat-label" data-i18n="totReqLbl">Total API Requests</div>
           <div class="stat-value" id="totRequests">0</div>
-          <div class="stat-sub">Free tier limit: 300/day</div>
+          <div class="stat-sub" data-i18n="freeLimit">Free tier limit: 300/day</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">Est. Cost (Paid Tier)</div>
+          <div class="stat-label" data-i18n="estCostLbl">Est. Cost (Paid Tier)</div>
           <div class="stat-value" id="totCost">$0.000</div>
-          <div class="stat-sub">$0 on Free Tier</div>
+          <div class="stat-sub" data-i18n="freeCost">$0 on Free Tier</div>
         </div>
       </div>
     </section>
 
     <section class="card">
       <details id="settingsDetails">
-        <summary>⚙️ Settings (Models, Speaker Diarization, Watch Folder &amp; API Key)</summary>
+        <summary data-i18n="settingsSummary">⚙️ Settings (Models, Speaker Diarization, Watch Folder &amp; API Key)</summary>
         <div class="form-grid">
           <div class="field">
-            <label>Watch Folder (Hot Folder for Video &amp; Audio):</label>
+            <label data-i18n="watchDirLbl">Watch Folder (Hot Folder for Video &amp; Audio):</label>
             <div class="input-row">
               <input type="text" id="watchDirInput" placeholder="C:\\path\\to\\lectures" />
-              <button type="button" class="secondary" id="browseBtn">Browse...</button>
+              <button type="button" class="secondary" id="browseBtn" data-i18n="browseBtn">Browse...</button>
             </div>
           </div>
 
           <div class="field">
-            <label>Gemini API Key (<span id="apiKeyStatus" class="muted"></span>):</label>
+            <label><span data-i18n="apiKeyLbl">Gemini API Key</span> (<span id="apiKeyStatus" class="muted"></span>):</label>
             <div class="input-row">
-              <input type="password" id="apiKeyInput" placeholder="Paste a new API key (leave blank to keep current)" />
-              <button type="button" class="danger" id="clearKeyBtn">Clear Key Before Sharing</button>
+              <input type="password" id="apiKeyInput" />
+              <button type="button" class="danger" id="clearKeyBtn" data-i18n="clearKeyBtn">Clear Key Before Sharing</button>
             </div>
           </div>
 
           <div class="field">
-            <label>Transcription Model (select or type any future model ID):</label>
+            <label data-i18n="transcribeModelLbl">Transcription Model (select or type any model ID):</label>
             <div class="input-row">
               <input type="text" id="transcribeModelInput" list="transcribeModelsList" placeholder="gemini-transcribe-1" />
               <datalist id="transcribeModelsList">
@@ -293,7 +294,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           </div>
 
           <div class="field">
-            <label>Summary Model (select or type any future model ID):</label>
+            <label data-i18n="summaryModelLbl">Summary Model (select or type any model ID):</label>
             <div class="input-row">
               <input type="text" id="summaryModelInput" list="summaryModelsList" placeholder="gemini-3.5-flash-lite" />
               <datalist id="summaryModelsList">
@@ -308,28 +309,28 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           </div>
 
           <div class="field">
-            <label>Transcription &amp; Speaker Diarization Mode:</label>
+            <label data-i18n="modeLbl">Transcription &amp; Speaker Diarization Mode:</label>
             <div class="input-row">
               <select id="transcribeModeSelect">
-                <option value="diarize_smart">Hybrid (Recommended): Speaker Diarization + Light Cleanup</option>
-                <option value="diarize_verbatim">Speaker Diarization + Timestamps (Verbatim)</option>
-                <option value="smart">Smart Clean Transcript (No Speaker Diarization)</option>
+                <option value="diarize_smart" data-i18n="modeDiarizeSmart">Hybrid (Recommended): Speaker Diarization + Light Cleanup</option>
+                <option value="diarize_verbatim" data-i18n="modeDiarizeVerbatim">Speaker Diarization + Timestamps (Verbatim)</option>
+                <option value="smart" data-i18n="modeSmart">Smart Clean Transcript (No Speaker Diarization)</option>
               </select>
             </div>
           </div>
 
           <div class="field">
-            <label>GitHub Repository for 1-Click Updates (optional, e.g. owner/repo):</label>
+            <label data-i18n="githubRepoLbl">GitHub Repository for 1-Click Updates (optional, e.g. owner/repo):</label>
             <div class="input-row">
               <input type="text" id="githubRepoInput" placeholder="owner/lecture-transcriber" />
             </div>
           </div>
 
           <div class="field">
-            <label>Auto-Shutdown After Idle Minutes (0 = never stop):</label>
+            <label data-i18n="idleLbl">Auto-Shutdown After Idle Minutes (0 = never stop):</label>
             <div class="input-row">
               <input type="number" id="idleMinutesInput" min="0" max="1440" value="60" style="max-width: 140px;" />
-              <button type="button" id="saveSettingsBtn">Save &amp; Apply</button>
+              <button type="button" id="saveSettingsBtn" data-i18n="saveBtn">Save &amp; Apply</button>
             </div>
           </div>
 
@@ -339,39 +340,198 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     </section>
 
     <section class="card">
-      <h2>Recent Transcriptions</h2>
+      <h2 data-i18n="historyTitle">Recent Transcriptions</h2>
       <table>
         <thead>
           <tr>
-            <th>File</th>
-            <th>Status</th>
-            <th>Elapsed</th>
-            <th>Tokens</th>
-            <th>Date</th>
+            <th data-i18n="colFile">File</th>
+            <th data-i18n="colStatus">Status</th>
+            <th data-i18n="colElapsed">Elapsed</th>
+            <th data-i18n="colTokens">Tokens</th>
+            <th data-i18n="colDate">Date</th>
           </tr>
         </thead>
-        <tbody id="historyBody">
-          <tr><td colspan="5" class="muted">No completed transcriptions yet.</td></tr>
-        </tbody>
+        <tbody id="historyBody"></tbody>
       </table>
     </section>
 
     <section class="card">
       <details>
-        <summary>Live System Log (Advanced)</summary>
+        <summary data-i18n="logsSummary">Live System Log (Advanced)</summary>
         <pre id="logsPre"></pre>
       </details>
     </section>
   </div>
 
   <script>
+    const I18N = {
+      en: {
+        dir: 'ltr',
+        langToggle: '🌐 עברית',
+        appTitle: '🎙️ Automatic Lecture Transcriber',
+        pageTitle: 'Lecture Transcriber – Dashboard',
+        updateBtn: '🔄 Check for Updates',
+        checking: '🔄 Checking...',
+        updating: '⬇️ Updating...',
+        watchFolderPrefix: 'Watch folder: ',
+        currentJob: 'Current Job (Video & Audio)',
+        noActiveFile: 'No active file – waiting for new video or audio recordings',
+        queuedTitle: 'Queued Recordings',
+        queueEmpty: 'No files waiting in queue.',
+        queuedBadge: 'Queued',
+        filesCount: (n) => n + (n === 1 ? ' file' : ' files'),
+        apiUsageTitle: 'API Usage (Exact Server Token Counts)',
+        curTokensLbl: 'Current Lecture Tokens',
+        totTokensLbl: 'Total Cumulative Tokens',
+        totReqLbl: 'Total API Requests',
+        freeLimit: 'Free tier limit: 300/day',
+        estCostLbl: 'Est. Cost (Paid Tier)',
+        freeCost: '$0 on Free Tier',
+        inOut: (i, o) => 'In: ' + i + ' | Out: ' + o,
+        settingsSummary: '⚙️ Settings (Models, Speaker Diarization, Watch Folder & API Key)',
+        watchDirLbl: 'Watch Folder (Hot Folder for Video & Audio):',
+        browseBtn: 'Browse...',
+        apiKeyLbl: 'Gemini API Key',
+        apiKeyPlaceholder: 'Paste a new API key (leave blank to keep current)',
+        apiKeySet: (m) => 'Configured: ' + m,
+        apiKeyUnset: 'Not set',
+        clearKeyBtn: 'Clear Key Before Sharing',
+        transcribeModelLbl: 'Transcription Model (select or type any model ID):',
+        summaryModelLbl: 'Summary Model (select or type any model ID):',
+        modeLbl: 'Transcription & Speaker Diarization Mode:',
+        modeDiarizeSmart: 'Hybrid (Recommended): Speaker Diarization + Light Cleanup',
+        modeDiarizeVerbatim: 'Speaker Diarization + Timestamps (Verbatim)',
+        modeSmart: 'Smart Clean Transcript (No Speaker Diarization)',
+        githubRepoLbl: 'GitHub Repository for 1-Click Updates (optional, e.g. owner/repo):',
+        idleLbl: 'Auto-Shutdown After Idle Minutes (0 = never stop):',
+        saveBtn: 'Save & Apply',
+        historyTitle: 'Recent Transcriptions',
+        historyEmpty: 'No completed transcriptions yet.',
+        colFile: 'File',
+        colStatus: 'Status',
+        colElapsed: 'Elapsed',
+        colTokens: 'Tokens',
+        colDate: 'Date',
+        logsSummary: 'Live System Log (Advanced)',
+        statusActive: 'Active & Waiting',
+        statusProcessing: (p) => 'Transcribing (' + p + '%)',
+        statusError: 'Last job failed',
+        statusStopped: 'Service stopped (click "Start Transcriber" to resume)',
+        idleCountdown: (m) => 'Auto-stop in ' + m + 'm idle',
+        elapsedPrefix: 'Elapsed: ',
+        doneBadge: 'Done ✓',
+        errBadge: 'Error ✗',
+        savedOk: 'Settings saved and applied! ("Start Transcriber" shortcut updated in watch folder)',
+        clearedOk: 'API key cleared from .env. Safe to share!',
+        confirmClear: 'Clear GEMINI_API_KEY from .env? (Useful before sharing this folder)',
+        upToDate: (c) => 'You are up to date! (' + c + ')',
+        confirmUpdate: (c, m) => 'Update available (' + c + ': ' + m + ').\\nInstall now? Your .env and usage history will be preserved.',
+        updatedOk: (c) => 'Updated to ' + c + '!\\nRight-click the tray icon -> "Restart Service" to apply.',
+      },
+      he: {
+        dir: 'rtl',
+        langToggle: '🌐 EN',
+        appTitle: '🎙️ תמלול הרצאות אוטומטי',
+        pageTitle: 'תמלול הרצאות אוטומטי – לוח בקרה',
+        updateBtn: '🔄 בדוק עדכונים',
+        checking: '🔄 בודק...',
+        updating: '⬇️ מעדכן...',
+        watchFolderPrefix: 'תיקיית מעקב: ',
+        currentJob: 'עיבוד נוכחי (ווידיאו ואודיו)',
+        noActiveFile: 'אין קובץ בעיבוד כרגע – ממתין להקלטות ווידיאו או אודיו בתיקייה',
+        queuedTitle: 'קבצים שזוהו וממתינים בתור',
+        queueEmpty: 'אין קבצים ממתינים בתור כרגע.',
+        queuedBadge: 'ממתין בתור',
+        filesCount: (n) => n + ' קבצים',
+        apiUsageTitle: 'שימוש ב-API (טוקנים מדויקים מהשרת)',
+        curTokensLbl: 'טוקנים בהרצאה הנוכחית',
+        totTokensLbl: 'סה"כ טוקנים מצטבר',
+        totReqLbl: 'בקשות API מצטברות',
+        freeLimit: 'מכסה חינמית: 300/יום',
+        estCostLbl: 'עלות משוערת (ברובד בתשלום)',
+        freeCost: '0 ₪ ברובד החינמי',
+        inOut: (i, o) => 'קלט: ' + i + ' | פלט: ' + o,
+        settingsSummary: '⚙️ הגדרות (מודלים, חלוקה לדוברים, תיקיית מעקב ומפתח API)',
+        watchDirLbl: 'תיקיית המעקב (התיקייה החמה לווידיאו ואודיו):',
+        browseBtn: 'בחר תיקייה...',
+        apiKeyLbl: 'מפתח Gemini API',
+        apiKeyPlaceholder: 'הדבק מפתח חדש (השאר ריק לשמירת הקיים)',
+        apiKeySet: (m) => 'מוגדר: ' + m,
+        apiKeyUnset: 'לא מוגדר',
+        clearKeyBtn: 'נקה מפתח לפני שיתוף',
+        transcribeModelLbl: 'מודל תמלול (בחר מהרשימה או הקלד שם מודל חדש):',
+        summaryModelLbl: 'מודל סיכום (בחר מהרשימה או הקלד שם מודל חדש):',
+        modeLbl: 'מצב תמלול וחלוקה לדוברים:',
+        modeDiarizeSmart: 'משולב (מומלץ): חלוקה לדוברים + ניקוי קל וזיהוי מרצה/סטודנט',
+        modeDiarizeVerbatim: 'חלוקה לדוברים + חותמות זמן (verbatim מילה במילה)',
+        modeSmart: 'תמלול חכם נקי (ללא חלוקה לדוברים)',
+        githubRepoLbl: 'מאגר GitHub לעדכונים בלחיצה (אופציונלי, למשל owner/repo):',
+        idleLbl: 'כיבוי אוטומטי לאחר דקות ללא קבצים (0 = ללא כיבוי):',
+        saveBtn: 'שמור והחל שינויים',
+        historyTitle: 'היסטוריית תמלולים אחרונים',
+        historyEmpty: 'עדיין לא הושלמו תמלולים.',
+        colFile: 'קובץ',
+        colStatus: 'מצב',
+        colElapsed: 'זמן עיבוד',
+        colTokens: 'טוקנים',
+        colDate: 'תאריך',
+        logsSummary: 'הצג לוג מערכת חי (מתקדם)',
+        statusActive: 'פעיל וממתין לקבצים',
+        statusProcessing: (p) => 'מתמלל כעת (' + p + '%)',
+        statusError: 'שגיאה בעיבוד האחרון',
+        statusStopped: 'השירות כבוי כרגע (לחץ על "Start Transcriber" להפעלה מחדש)',
+        idleCountdown: (m) => 'כיבוי אוטומטי בעוד ' + m + ' דק\\' ללא קבצים',
+        elapsedPrefix: 'זמן שעבר: ',
+        doneBadge: 'הושלם ✓',
+        errBadge: 'שגיאה ✗',
+        savedOk: 'ההגדרות נשמרו והוחלו בהצלחה! (קיצור הדרך בתיקייה עודכן)',
+        clearedOk: 'מפתח ה-API נוקה מ-.env בהצלחה! עכשיו בטוח לשתף.',
+        confirmClear: 'למחוק את מפתח ה-API מקובץ .env? (שימושי לפני שיתוף התיקייה)',
+        upToDate: (c) => 'הגרסה שלך מעודכנת! (' + c + ')',
+        confirmUpdate: (c, m) => 'נמצא עדכון חדש (' + c + ': ' + m + ').\\nלהתקין עכשיו? ה-.env וההיסטוריה שלך יישמרו.',
+        updatedOk: (c) => 'העדכון הותקן בהצלחה (' + c + ')!\\nקליק ימני על האייקון במגש -> "הפעל מחדש שירות".',
+      },
+    };
+
+    const detectLang = () => {
+      const saved = localStorage.getItem('lt_lang');
+      if (saved === 'he' || saved === 'en') return saved;
+      const nav = (navigator.language || 'en').toLowerCase();
+      return nav.startsWith('he') ? 'he' : 'en';
+    };
+
+    let currentLang = detectLang();
+    const t = () => I18N[currentLang];
     const fmt = (n) => Number(n || 0).toLocaleString('en-US');
+
+    function applyLanguage() {
+      const tr = t();
+      document.documentElement.lang = currentLang;
+      document.documentElement.dir = tr.dir;
+      document.getElementById('appTitle').textContent = tr.appTitle;
+      document.getElementById('langBtn').textContent = tr.langToggle;
+      document.getElementById('updateBtn').textContent = tr.updateBtn;
+      document.getElementById('apiKeyInput').placeholder = tr.apiKeyPlaceholder;
+      document.querySelectorAll('[data-i18n]').forEach((el) => {
+        const key = el.getAttribute('data-i18n');
+        if (typeof tr[key] === 'string') el.textContent = tr[key];
+      });
+    }
+
+    document.getElementById('langBtn').addEventListener('click', () => {
+      currentLang = currentLang === 'he' ? 'en' : 'he';
+      localStorage.setItem('lt_lang', currentLang);
+      applyLanguage();
+      loadSettings();
+      refresh();
+    });
 
     async function loadSettings() {
       try {
         const res = await fetch('/api/settings', { cache: 'no-store' });
         if (!res.ok) return;
         const s = await res.json();
+        const tr = t();
         document.getElementById('watchDirInput').value = s.watchDir || '';
         document.getElementById('idleMinutesInput').value = s.idleTimeoutMinutes ?? 60;
         document.getElementById('transcribeModelInput').value = s.transcribeModel || 'gemini-transcribe-1';
@@ -381,61 +541,59 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         document.getElementById('activeModelsLabel').textContent =
           (s.transcribeModel || 'gemini-transcribe-1') + ' (' + (s.transcribeMode || 'diarize_smart') + ') + ' + (s.summaryModel || 'gemini-3.5-flash-lite');
         document.getElementById('apiKeyStatus').textContent = s.hasApiKey
-          ? ('Configured: ' + s.maskedApiKey)
-          : 'Not set';
+          ? tr.apiKeySet(s.maskedApiKey)
+          : tr.apiKeyUnset;
       } catch {}
     }
 
     document.getElementById('updateBtn').addEventListener('click', async () => {
       const btn = document.getElementById('updateBtn');
+      const tr = t();
       btn.disabled = true;
-      btn.textContent = '🔄 Checking...';
+      btn.textContent = tr.checking;
       try {
         const res = await fetch('/api/update/check', { cache: 'no-store' });
         const d = await res.json();
         if (!res.ok || d.error) {
-          alert('Update check failed: ' + (d.error || res.status));
+          alert(d.error || ('HTTP ' + res.status));
         } else if (!d.configured) {
-          alert(d.message + '\\nYou can configure a GitHub repository in Settings.');
+          alert(d.message);
         } else if (!d.hasUpdate) {
-          alert('You are up to date! (' + d.remoteCommit + ')');
-        } else if (confirm('Update available (' + d.remoteCommit + ': ' + d.commitMessage + ').\\nInstall now? Your .env and usage history will be preserved.')) {
-          btn.textContent = '⬇️ Updating...';
+          alert(tr.upToDate(d.remoteCommit));
+        } else if (confirm(tr.confirmUpdate(d.remoteCommit, d.commitMessage))) {
+          btn.textContent = tr.updating;
           const upRes = await fetch('/api/update/apply', { method: 'POST' });
           const upData = await upRes.json();
           if (upRes.ok) {
-            alert('Updated to ' + upData.commit + '!\\nRight-click the tray icon -> "Restart Service" to apply.');
+            alert(tr.updatedOk(upData.commit));
           } else {
-            alert('Update failed: ' + (upData.error || upRes.status));
+            alert(upData.error || ('HTTP ' + upRes.status));
           }
         }
       } catch {
-        alert('Network error while checking for updates.');
+        alert('Network error');
       } finally {
         btn.disabled = false;
-        btn.textContent = '🔄 Check for Updates';
+        btn.textContent = t().updateBtn;
       }
     });
 
     document.getElementById('browseBtn').addEventListener('click', async () => {
       const msg = document.getElementById('saveMsg');
-      msg.textContent = 'Opening folder picker...';
       try {
         const res = await fetch('/api/browse-folder', { method: 'POST' });
         const d = await res.json();
         if (d.path) {
           document.getElementById('watchDirInput').value = d.path;
-          msg.textContent = 'Folder selected – click "Save & Apply" to activate.';
-        } else {
-          msg.textContent = '';
         }
       } catch {
-        msg.textContent = 'Could not open folder picker; you can paste the path manually.';
+        msg.textContent = '';
       }
     });
 
     document.getElementById('clearKeyBtn').addEventListener('click', async () => {
-      if (!confirm('Clear GEMINI_API_KEY from .env? (Useful before sharing this folder with someone else)')) return;
+      const tr = t();
+      if (!confirm(tr.confirmClear)) return;
       const msg = document.getElementById('saveMsg');
       const res = await fetch('/api/settings', {
         method: 'POST',
@@ -445,13 +603,14 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       if (res.ok) {
         document.getElementById('apiKeyInput').value = '';
         msg.style.color = '#86efac';
-        msg.textContent = 'API key cleared from .env. Safe to share!';
+        msg.textContent = tr.clearedOk;
         loadSettings();
       }
     });
 
     document.getElementById('saveSettingsBtn').addEventListener('click', async () => {
       const msg = document.getElementById('saveMsg');
+      const tr = t();
       const payload = {
         watchDir: document.getElementById('watchDirInput').value.trim(),
         transcribeModel: document.getElementById('transcribeModelInput').value.trim(),
@@ -472,96 +631,99 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       if (res.ok) {
         document.getElementById('apiKeyInput').value = '';
         msg.style.color = '#86efac';
-        msg.textContent = 'Settings saved and applied! ("Start Transcriber" shortcut updated in watch folder)';
+        msg.textContent = tr.savedOk;
         loadSettings();
         refresh();
       } else {
         msg.style.color = '#fca5a5';
-        msg.textContent = 'Failed to save: ' + (d.error || res.status);
+        msg.textContent = d.error || ('HTTP ' + res.status);
       }
     });
 
     async function refresh() {
+      const tr = t();
       try {
         const res = await fetch('/api/status', { cache: 'no-store' });
         const d = await res.json();
 
-        document.getElementById('watchDir').textContent = 'Watch folder: ' + (d.watchDir || '');
+        document.getElementById('watchDir').textContent = tr.watchFolderPrefix + (d.watchDir || '');
 
         const dot = document.getElementById('statusDot');
         const statusText = document.getElementById('statusText');
         dot.className = 'dot ' + d.state;
         if (d.state === 'processing') {
-          statusText.textContent = 'Transcribing (' + Math.round(d.percent) + '%)';
-          document.title = Math.round(d.percent) + '% – ' + (d.currentFile || 'Lecture Transcriber');
+          statusText.textContent = tr.statusProcessing(Math.round(d.percent));
+          document.title = Math.round(d.percent) + '% – ' + (d.currentFile || tr.pageTitle);
         } else if (d.state === 'error') {
-          statusText.textContent = 'Last job failed';
-          document.title = 'Error – Lecture Transcriber';
+          statusText.textContent = tr.statusError;
+          document.title = tr.statusError + ' – ' + tr.pageTitle;
         } else {
-          statusText.textContent = 'Active & Waiting';
-          document.title = 'Lecture Transcriber – Dashboard';
+          statusText.textContent = tr.statusActive;
+          document.title = tr.pageTitle;
         }
 
         const idleEl = document.getElementById('idleCountdown');
         if (d.idleDeadline && d.state !== 'processing') {
           const minsLeft = Math.max(0, Math.ceil((new Date(d.idleDeadline).getTime() - Date.now()) / 60000));
-          idleEl.textContent = 'Auto-stop in ' + minsLeft + 'm idle';
+          idleEl.textContent = tr.idleCountdown(minsLeft);
         } else {
           idleEl.textContent = '';
         }
 
         document.getElementById('currentFileLabel').textContent = d.currentFile
           ? '🎬 ' + d.currentFile
-          : 'No active file – waiting for new video or audio recordings';
+          : tr.noActiveFile;
         document.getElementById('progressBar').style.width = (d.state === 'processing' ? d.percent : 0) + '%';
         document.getElementById('percentText').textContent = (d.state === 'processing' ? Math.round(d.percent) : 0) + '%';
         document.getElementById('stageText').textContent = d.detail ? (d.stage + ' (' + d.detail + ')') : d.stage;
-        document.getElementById('elapsedText').textContent = d.state === 'processing' ? ('Elapsed: ' + d.elapsed) : '';
+        document.getElementById('elapsedText').textContent = d.state === 'processing' ? (tr.elapsedPrefix + d.elapsed) : '';
 
         const errBox = document.getElementById('errorBox');
         if (d.lastError && d.state === 'error') {
           errBox.style.display = 'block';
-          errBox.textContent = 'Error on ' + d.lastError.fileName + ': ' + d.lastError.message + ' (original recording preserved)';
+          errBox.textContent = d.lastError.fileName + ': ' + d.lastError.message;
         } else {
           errBox.style.display = 'none';
         }
 
         const q = d.queue || [];
-        document.getElementById('queueCount').textContent = q.length + (q.length === 1 ? ' file' : ' files');
+        document.getElementById('queueCount').textContent = tr.filesCount(q.length);
         const qList = document.getElementById('queueList');
         qList.innerHTML = q.length
-          ? q.map((name, idx) => '<li class="queue-item"><span>' + (idx + 1) + '. ' + name + '</span><span class="muted">Queued</span></li>').join('')
-          : '<li class="muted">No files waiting in queue.</li>';
+          ? q.map((name, idx) => '<li class="queue-item"><span>' + (idx + 1) + '. ' + name + '</span><span class="muted">' + tr.queuedBadge + '</span></li>').join('')
+          : '<li class="muted">' + tr.queueEmpty + '</li>';
 
         const cu = d.currentUsage || {};
         const tu = d.totalUsage || {};
         document.getElementById('curTokens').textContent = fmt(cu.totalTokens);
-        document.getElementById('curTokensSub').textContent = 'In: ' + fmt(cu.totalInputTokens) + ' | Out: ' + fmt(cu.totalOutputTokens);
+        document.getElementById('curTokensSub').textContent = tr.inOut(fmt(cu.totalInputTokens), fmt(cu.totalOutputTokens));
         document.getElementById('totTokens').textContent = fmt(tu.totalTokens);
-        document.getElementById('totTokensSub').textContent = 'In: ' + fmt(tu.totalInputTokens) + ' | Out: ' + fmt(tu.totalOutputTokens);
+        document.getElementById('totTokensSub').textContent = tr.inOut(fmt(tu.totalInputTokens), fmt(tu.totalOutputTokens));
         document.getElementById('totRequests').textContent = fmt(tu.apiRequests);
         document.getElementById('totCost').textContent = '$' + Number(tu.estimatedCostUsd || 0).toFixed(3);
 
         const hist = d.history || [];
         const tbody = document.getElementById('historyBody');
+        const locale = currentLang === 'he' ? 'he-IL' : undefined;
         tbody.innerHTML = hist.length
           ? hist.map((h) => {
-              const dt = new Date(h.completedAt).toLocaleString();
+              const dt = new Date(h.completedAt).toLocaleString(locale);
               const badge = h.status === 'completed'
-                ? '<span class="badge-ok">Done ✓</span>'
-                : '<span class="badge-err">Error ✗</span>';
+                ? '<span class="badge-ok">' + tr.doneBadge + '</span>'
+                : '<span class="badge-err">' + tr.errBadge + '</span>';
               const tok = h.usage ? fmt(h.usage.totalTokens) : '-';
               return '<tr><td>' + h.fileName + '</td><td>' + badge + '</td><td>' + (h.elapsed || '-') + '</td><td>' + tok + '</td><td class="muted">' + dt + '</td></tr>';
             }).join('')
-          : '<tr><td colspan="5" class="muted">No completed transcriptions yet.</td></tr>';
+          : '<tr><td colspan="5" class="muted">' + tr.historyEmpty + '</td></tr>';
 
         document.getElementById('logsPre').textContent = (d.recentLogs || []).join('\\n');
       } catch {
         document.getElementById('statusDot').className = 'dot error';
-        document.getElementById('statusText').textContent = 'Service stopped (click "Start Transcriber" to resume)';
+        document.getElementById('statusText').textContent = tr.statusStopped;
       }
     }
 
+    applyLanguage();
     loadSettings();
     refresh();
     setInterval(refresh, 1500);

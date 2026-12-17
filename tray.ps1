@@ -8,6 +8,38 @@ Add-Type -AssemblyName System.Drawing
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $scriptDir
 
+# Auto-detect OS UI language (Hebrew vs English)
+$isHebrew = [System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'he'
+$ui = if ($isHebrew) {
+    @{
+        Starting   = "תמלול הרצאות: מופעל..."
+        OpenDash   = "פתח לוח בקרה (סטטוס חי)"
+        Settings   = "הגדרות (מפתח API, מודלים ותיקייה)"
+        OpenFolder = "פתח תיקיית מעקב"
+        Restart    = "הפעל מחדש שירות"
+        Exit       = "יציאה"
+        Busy       = "תמלול ({0}%): {1}"
+        Error      = "תמלול הרצאות: שגיאה (לחץ לפרטים)"
+        Queued     = "תמלול הרצאות: {0} קבצים בתור"
+        Idle       = "תמלול הרצאות: פעיל וממתין לקבצים"
+        Connecting = "תמלול הרצאות: מתחבר לשירות..."
+    }
+} else {
+    @{
+        Starting   = "Lecture Transcriber: Starting..."
+        OpenDash   = "Open Dashboard (Live Status)"
+        Settings   = "Settings (API Key, Models & Folder)"
+        OpenFolder = "Open Watch Folder"
+        Restart    = "Restart Service"
+        Exit       = "Exit"
+        Busy       = "Transcribing ({0}%): {1}"
+        Error      = "Lecture Transcriber: Error (click for details)"
+        Queued     = "Lecture Transcriber: {0} file(s) queued"
+        Idle       = "Lecture Transcriber: Active & waiting"
+        Connecting = "Lecture Transcriber: Connecting..."
+    }
+}
+
 $port = 4789
 $watchDir = Join-Path $scriptDir "inbox"
 $envFile = Join-Path $scriptDir ".env"
@@ -112,28 +144,28 @@ if ($OpenDashboard) {
 
 $notifyIcon = New-Object System.Windows.Forms.NotifyIcon
 $notifyIcon.Icon = New-TrayIcon
-$notifyIcon.Text = "Lecture Transcriber: Starting..."
+$notifyIcon.Text = $ui.Starting
 $notifyIcon.Visible = $true
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
-$itemOpen = New-Object System.Windows.Forms.ToolStripMenuItem("Open Dashboard (Live Status)")
+$itemOpen = New-Object System.Windows.Forms.ToolStripMenuItem($ui.OpenDash)
 $itemOpen.Font = New-Object System.Drawing.Font($itemOpen.Font, [System.Drawing.FontStyle]::Bold)
 $itemOpen.Add_Click({ Start-Process $dashboardUrl })
 
-$itemSettings = New-Object System.Windows.Forms.ToolStripMenuItem("Settings (API Key, Models & Folder)")
+$itemSettings = New-Object System.Windows.Forms.ToolStripMenuItem($ui.Settings)
 $itemSettings.Add_Click({
     Start-Process wscript.exe "`"$(Join-Path $scriptDir 'settings.vbs')`""
 })
 
-$itemFolder = New-Object System.Windows.Forms.ToolStripMenuItem("Open Watch Folder")
+$itemFolder = New-Object System.Windows.Forms.ToolStripMenuItem($ui.OpenFolder)
 $itemFolder.Add_Click({
     if (Test-Path $watchDir) {
         Start-Process explorer.exe "`"$watchDir`""
     }
 })
 
-$itemRestart = New-Object System.Windows.Forms.ToolStripMenuItem("Restart Service")
+$itemRestart = New-Object System.Windows.Forms.ToolStripMenuItem($ui.Restart)
 $itemRestart.Add_Click({
     $script:restarting = $true
     Stop-WatcherProcess
@@ -142,7 +174,7 @@ $itemRestart.Add_Click({
     $script:restarting = $false
 })
 
-$itemExit = New-Object System.Windows.Forms.ToolStripMenuItem("Exit")
+$itemExit = New-Object System.Windows.Forms.ToolStripMenuItem($ui.Exit)
 $itemExit.Add_Click({
     $timer.Stop()
     Stop-WatcherProcess
@@ -183,17 +215,17 @@ $timer.Add_Tick({
         if ($s.watchDir) { $watchDir = $s.watchDir }
         if ($s.state -eq "processing") {
             $pct = [math]::Round([double]$s.percent)
-            $tip = "Transcribing ($pct%): $($s.currentFile)"
+            $tip = [string]::Format($ui.Busy, $pct, $s.currentFile)
         } elseif ($s.state -eq "error") {
-            $tip = "Lecture Transcriber: Error (click for details)"
+            $tip = $ui.Error
         } else {
             $qLen = if ($s.queue) { $s.queue.Count } else { 0 }
-            $tip = if ($qLen -gt 0) { "Lecture Transcriber: $qLen file(s) queued" } else { "Lecture Transcriber: Active & waiting" }
+            $tip = if ($qLen -gt 0) { [string]::Format($ui.Queued, $qLen) } else { $ui.Idle }
         }
         if ($tip.Length -gt 63) { $tip = $tip.Substring(0, 60) + "..." }
         $notifyIcon.Text = $tip
     } catch {
-        $notifyIcon.Text = "Lecture Transcriber: Connecting..."
+        $notifyIcon.Text = $ui.Connecting
     }
 })
 $timer.Start()
