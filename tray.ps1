@@ -264,19 +264,21 @@ $itemOpen.Add_Click({ Open-DashboardApp })
 
 $itemSettings = New-Object System.Windows.Forms.ToolStripMenuItem($ui.Settings)
 $itemSettings.Add_Click({
-    Start-Process -FilePath "wscript.exe" -ArgumentList @((Join-Path $scriptDir 'settings.vbs'))
+    $vbs = Join-Path $scriptDir 'settings.vbs'
+    Start-Process -FilePath "wscript.exe" -ArgumentList "`"$vbs`""
 })
 
 $itemFolder = New-Object System.Windows.Forms.ToolStripMenuItem($ui.OpenFolder)
 $itemFolder.Add_Click({
     if ($watchDir -and (Test-Path -LiteralPath $watchDir)) {
-        Start-Process -FilePath "explorer.exe" -ArgumentList @($watchDir)
+        Start-Process -FilePath "explorer.exe" -ArgumentList "`"$watchDir`""
     }
 })
 
 $itemExportPdf = New-Object System.Windows.Forms.ToolStripMenuItem($ui.ExportPdf)
 $itemExportPdf.Add_Click({
-    Start-Process -FilePath "wscript.exe" -ArgumentList @((Join-Path $scriptDir 'export_pdf.vbs'))
+    $vbs = Join-Path $scriptDir 'export_pdf.vbs'
+    Start-Process -FilePath "wscript.exe" -ArgumentList "`"$vbs`""
 })
 
 $itemUpdates = New-Object System.Windows.Forms.ToolStripMenuItem($ui.CheckUpdates)

@@ -1,6 +1,6 @@
 {
   "name": "lecture-transcriber",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Automatic Windows folder watcher that transcribes and summarizes lecture videos into Markdown using Gemini API and safely moves processed videos to the Recycle Bin.",
   "type": "module",
   "main": "main.js",

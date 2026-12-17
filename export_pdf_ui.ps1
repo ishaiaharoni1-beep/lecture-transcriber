@@ -112,7 +112,7 @@ try {
             $ans = [System.Windows.MessageBox]::Show($msg, $ui.Title, "YesNo", "Information")
             if ($ans -eq [System.Windows.MessageBoxResult]::Yes) {
                 $targetDir = [System.IO.Path]::GetDirectoryName($okItems[0].pdfPath)
-                Start-Process -FilePath "explorer.exe" -ArgumentList @($targetDir)
+                Start-Process -FilePath "explorer.exe" -ArgumentList "`"$targetDir`""
             }
         } elseif ($okItems.Count -gt 0) {
             $errs = ($errItems | ForEach-Object { "• " + [System.IO.Path]::GetFileName($_.mdPath) + ": " + $_.error }) -join "`n"

@@ -32,7 +32,7 @@ if (-not (Test-Path $envFile) -and (Test-Path $exampleFile)) {
     Copy-Item $exampleFile $envFile
 }
 
-$appVersion = "1.5.0"
+$appVersion = "1.5.1"
 if (Test-Path $pkgFile) {
     try {
         $pkgObj = Get-Content -Raw -Encoding UTF8 $pkgFile | ConvertFrom-Json
@@ -867,7 +867,12 @@ $BtnSave.Add_Click({
             $s.TargetPath = "wscript.exe"
             $s.Arguments = "`"$(Join-Path $scriptDir 'start_tray.vbs')`""
             $s.WorkingDirectory = $scriptDir
-            $s.IconLocation = "shell32.dll,168"
+            $icoFile = Join-Path $scriptDir "app.ico"
+            if (Test-Path -LiteralPath $icoFile) {
+                $s.IconLocation = "$icoFile,0"
+            } else {
+                $s.IconLocation = "shell32.dll,168"
+            }
             $s.Description = "Launch Automatic Lecture Transcriber"
             $s.Save()
 
