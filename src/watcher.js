@@ -15,6 +15,18 @@ export function getOutputMarkdownPath(videoPath, outputDir = null) {
   return path.join(targetDir, `${baseName} - Transcript.md`);
 }
 
+export function getUniqueOutputMarkdownPath(videoPath, outputDir = null) {
+  const baseName = path.basename(videoPath, path.extname(videoPath));
+  const targetDir = outputDir || path.dirname(videoPath);
+  const initial = path.join(targetDir, `${baseName} - Transcript.md`);
+  if (!fs.existsSync(initial)) return initial;
+  for (let i = 2; i <= 999; i++) {
+    const candidate = path.join(targetDir, `${baseName} - Transcript (${i}).md`);
+    if (!fs.existsSync(candidate)) return candidate;
+  }
+  return path.join(targetDir, `${baseName} - Transcript (${Date.now()}).md`);
+}
+
 function canOpenWithoutWriteLock(filePath) {
   try {
     const fd = fs.openSync(filePath, 'r+');
@@ -90,7 +102,7 @@ export async function processVideoFile(
 ) {
   const fileName = path.basename(mediaPath);
   const lectureTitle = path.basename(mediaPath, path.extname(mediaPath));
-  const mdPath = getOutputMarkdownPath(mediaPath, outputDir);
+  const mdPath = getUniqueOutputMarkdownPath(mediaPath, outputDir);
   const tmpMdPath = `${mdPath}.tmp`;
 
   progress?.startFile(fileName, queueFileNames);
@@ -149,11 +161,17 @@ export async function processVideoFile(
 
     progress?.update({ percent: 98, stage: 'Moving original recording to Trash...' });
     logger?.info(`Saved transcript & summary to "${mdPath}". Moving original recording to Recycle Bin...`);
-    await moveToTrash(mediaPath);
-    logger?.info(`Completed "${fileName}"! Recording moved safely to Recycle Bin.`);
+    let trashed = true;
+    try {
+      await moveToTrash(mediaPath);
+      logger?.info(`Completed "${fileName}"! Recording moved safely to Recycle Bin.`);
+    } catch (trashErr) {
+      trashed = false;
+      logger?.warn(`Transcript was saved to "${mdPath}", but moving "${fileName}" to Recycle Bin failed (file may be locked): ${trashErr.message}`);
+    }
     progress?.completeFile(fileName, path.basename(mdPath), usage);
 
-    return { status: 'completed', mdPath, usage };
+    return { status: 'completed', mdPath, usage, trashed };
   } catch (err) {
     if (fs.existsSync(tmpMdPath)) {
       try {
@@ -348,6 +366,7 @@ export class LectureWatcher {
     this.watcher = chokidar.watch(this.watchDir, {
       ignoreInitial: true,
       persistent: true,
+      followSymlinks: false,
       depth: this.watchRecursive ? undefined : 0,
       awaitWriteFinish: {
         stabilityThreshold: this.stabilitySeconds * 1000,

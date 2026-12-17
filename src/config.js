@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import dotenv from 'dotenv';
 
@@ -50,6 +51,47 @@ function parseCsvList(value) {
     .filter(Boolean);
 }
 
+export function sanitizeEnvValue(value) {
+  return String(value ?? '').replace(/[\r\n\0]/g, '').trim();
+}
+
+export function isValidModelId(modelId) {
+  return typeof modelId === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(modelId.trim());
+}
+
+export function isDangerousWatchDir(dirPath) {
+  if (!dirPath || typeof dirPath !== 'string') return true;
+  const resolved = path.resolve(dirPath);
+  const parsed = path.parse(resolved);
+  // Drive root such as "/" or "C:\"
+  if (resolved === parsed.root) return true;
+
+  const norm = (p) => path.resolve(p).replace(/[\\/]+$/, '').toLowerCase();
+  const target = norm(resolved);
+  const home = norm(os.homedir());
+
+  if (target === home) return true;
+
+  const blocked = [
+    '/users',
+    '/home',
+    '/system',
+    '/applications',
+    '/library',
+    '/etc',
+    '/usr',
+    '/var',
+    '/bin',
+    '/sbin',
+    'c:\\users',
+    'c:\\windows',
+    'c:\\program files',
+    'c:\\program files (x86)',
+    'c:\\programdata',
+  ];
+  return blocked.includes(target);
+}
+
 export function normalizeTranscribeMode(raw) {
   const val = String(raw || 'smart').trim().toLowerCase();
   if (val === 'verbatim') return 'diarize_verbatim';
@@ -74,7 +116,8 @@ export function loadConfig(envPath = undefined) {
   const transcribeMode = normalizeTranscribeMode(process.env.TRANSCRIBE_MODE || 'smart');
   const languageCodes = parseCsvList(process.env.LANGUAGE_CODES || 'he-IL,en-US');
   const customVocabulary = parseCsvList(process.env.CUSTOM_VOCABULARY || '');
-  const dashboardPort = Math.max(1024, Number.parseInt(process.env.DASHBOARD_PORT || '4789', 10) || 4789);
+  const parsedPort = Number.parseInt(process.env.DASHBOARD_PORT || '4789', 10) || 4789;
+  const dashboardPort = Math.min(65535, Math.max(1024, parsedPort));
   const enableNotifications = String(process.env.ENABLE_NOTIFICATIONS || 'true').toLowerCase() !== 'false';
   const githubRepo = (process.env.GITHUB_REPO || '').trim();
   const githubToken = (process.env.GITHUB_TOKEN || '').trim();
@@ -109,23 +152,38 @@ export function updateEnvFile(envPath, updates) {
     lines = fs.readFileSync(target, 'utf8').split(/\r?\n/);
   }
 
-  const remaining = new Map(Object.entries(updates));
+  const sanitizedUpdates = new Map();
+  for (const [key, val] of Object.entries(updates || {})) {
+    if (!/^[A-Z0-9_]+$/.test(key)) continue;
+    sanitizedUpdates.set(key, sanitizeEnvValue(val));
+  }
+
+  const remaining = new Map(sanitizedUpdates);
   const updatedLines = lines.map((line) => {
     const match = line.match(/^\s*([A-Z0-9_]+)\s*=/);
     if (match && remaining.has(match[1])) {
       const key = match[1];
       const val = remaining.get(key);
       remaining.delete(key);
-      return `${key}=${val ?? ''}`;
+      return `${key}=${val}`;
     }
     return line;
   });
 
   for (const [key, val] of remaining.entries()) {
-    updatedLines.push(`${key}=${val ?? ''}`);
+    updatedLines.push(`${key}=${val}`);
   }
 
-  fs.writeFileSync(target, updatedLines.join('\n'), 'utf8');
+  const tmpTarget = `${target}.tmp`;
+  fs.writeFileSync(tmpTarget, updatedLines.join('\n'), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmpTarget, target);
+  if (process.platform !== 'win32') {
+    try {
+      fs.chmodSync(target, 0o600);
+    } catch {
+      // Ignore chmod errors on virtual filesystems
+    }
+  }
 }
 
 export function isSupportedMediaFile(filePath) {

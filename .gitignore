@@ -1,7 +1,9 @@
 node_modules/
 .env
+.session_token
 usage_stats.json
 watcher.log
+watcher.log.1
 tray.log
 .installed_commit
 *.tmp

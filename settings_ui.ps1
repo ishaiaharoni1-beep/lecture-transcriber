@@ -14,6 +14,9 @@ public static class TaskbarIconHelper {
 
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     public static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool DestroyIcon(IntPtr hIcon);
 }
 "@
     [TaskbarIconHelper]::SetCurrentProcessExplicitAppUserModelID("LectureTranscriber.Settings.App") | Out-Null
@@ -23,12 +26,13 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $envFile = Join-Path $scriptDir ".env"
 $exampleFile = Join-Path $scriptDir ".env.example"
 $pkgFile = Join-Path $scriptDir "package.json"
+$tokenFile = Join-Path $scriptDir ".session_token"
 
 if (-not (Test-Path $envFile) -and (Test-Path $exampleFile)) {
     Copy-Item $exampleFile $envFile
 }
 
-$appVersion = "1.2.1"
+$appVersion = "1.3.0"
 if (Test-Path $pkgFile) {
     try {
         $pkgObj = Get-Content -Raw -Encoding UTF8 $pkgFile | ConvertFrom-Json
@@ -36,12 +40,24 @@ if (Test-Path $pkgFile) {
     } catch {}
 }
 
+function Get-SessionHeaders {
+    if (Test-Path $tokenFile) {
+        $tok = (Get-Content -Raw -Encoding UTF8 $tokenFile).Trim()
+        if ($tok) { return @{ "X-LT-Token" = $tok } }
+    }
+    return @{}
+}
+
 function Read-EnvMap($path) {
     $map = @{}
     if (Test-Path $path) {
         foreach ($line in (Get-Content -Encoding UTF8 $path)) {
             if ($line -match '^\s*([A-Z0-9_]+)\s*=(.*)$') {
-                $map[$Matches[1]] = $Matches[2].Trim()
+                $val = $Matches[2].Trim()
+                if (($val.StartsWith('"') -and $val.EndsWith('"')) -or ($val.StartsWith("'") -and $val.EndsWith("'"))) {
+                    if ($val.Length -ge 2) { $val = $val.Substring(1, $val.Length - 2) }
+                }
+                $map[$Matches[1]] = $val
             }
         }
     }
@@ -51,7 +67,12 @@ function Read-EnvMap($path) {
 function Save-EnvMap($path, $updates) {
     $lines = if (Test-Path $path) { Get-Content -Encoding UTF8 $path } else { @() }
     $remaining = @{}
-    foreach ($k in $updates.Keys) { $remaining[$k] = $updates[$k] }
+    foreach ($k in $updates.Keys) {
+        if ($k -match '^[A-Z0-9_]+$') {
+            $cleanVal = ([string]$updates[$k]) -replace '[\r\n\0]', ''
+            $remaining[$k] = $cleanVal.Trim()
+        }
+    }
 
     $newLines = New-Object System.Collections.Generic.List[string]
     foreach ($line in $lines) {
@@ -68,7 +89,9 @@ function Save-EnvMap($path, $updates) {
     foreach ($k in $remaining.Keys) {
         $newLines.Add("$k=$($remaining[$k])")
     }
-    [System.IO.File]::WriteAllLines($path, $newLines, (New-Object System.Text.UTF8Encoding($false)))
+    $tmpPath = "$path.tmp"
+    [System.IO.File]::WriteAllLines($tmpPath, $newLines, (New-Object System.Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $tmpPath -Destination $path -Force
 }
 
 function New-AppIconAssets {
@@ -154,6 +177,8 @@ $STRINGS = @{
         UpdateDone       = "Updated to {0}! Right-click the tray icon -> 'Restart Service' to apply."
         UpdateTitle      = "Updates"
         SrvStopped       = "The background service is not running. Start the transcriber first to use 1-click updates."
+        DangerousDirMsg  = "Please choose a dedicated subfolder for lectures (not a drive root, Windows system folder, or top-level user profile)."
+        InvalidDirTitle  = "Invalid Watch Folder"
     }
     he = @{
         WindowTitle      = "הגדרות – תמלול הרצאות אוטומטי (v$appVersion)"
@@ -191,6 +216,8 @@ $STRINGS = @{
         UpdateDone       = "העדכון הותקן בהצלחה ({0})! לחץ קליק ימני על האייקון במגש -> 'הפעל מחדש שירות'."
         UpdateTitle      = "עדכונים"
         SrvStopped       = "שירות הרקע אינו פועל כרגע. הפעל את התוכנה תחילה כדי להשתמש בעדכון בלחיצה."
+        DangerousDirMsg  = "אנא בחר תת-תיקייה ייעודית להרצאות (לא כונן שורש כמו C:\, לא תיקיית מערכת ולא תיקיית המשתמש הראשית)."
+        InvalidDirTitle  = "תיקיית מעקב לא תקינה"
     }
 }
 
@@ -521,14 +548,27 @@ $window = [Windows.Markup.XamlReader]::Load($reader)
 # Apply custom blue waveform icon to Window title bar, Windows Taskbar (Win32 WM_SETICON), and header
 $iconAssets = New-AppIconAssets
 $script:appIconBitmap = $iconAssets.Bitmap
+$script:appHIcon = [IntPtr]::Zero
 $appIconImg = $iconAssets.ImageSource
 $window.Icon = $appIconImg
 $window.Add_SourceInitialized({
     try {
         $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($window)).Handle
-        $hIcon = $script:appIconBitmap.GetHicon()
-        [TaskbarIconHelper]::SendMessage($hwnd, 0x0080, [IntPtr]1, $hIcon) | Out-Null
-        [TaskbarIconHelper]::SendMessage($hwnd, 0x0080, [IntPtr]0, $hIcon) | Out-Null
+        $script:appHIcon = $script:appIconBitmap.GetHicon()
+        [TaskbarIconHelper]::SendMessage($hwnd, 0x0080, [IntPtr]1, $script:appHIcon) | Out-Null
+        [TaskbarIconHelper]::SendMessage($hwnd, 0x0080, [IntPtr]0, $script:appHIcon) | Out-Null
+    } catch {}
+})
+$window.Add_Closed({
+    try {
+        if ($script:appHIcon -ne [IntPtr]::Zero) {
+            [TaskbarIconHelper]::DestroyIcon($script:appHIcon) | Out-Null
+            $script:appHIcon = [IntPtr]::Zero
+        }
+        if ($script:appIconBitmap) {
+            $script:appIconBitmap.Dispose()
+            $script:appIconBitmap = $null
+        }
     } catch {}
 })
 
@@ -734,7 +774,7 @@ $BtnUpdate.Add_Click({
             $ask = [string]::Format($t.UpdateAsk, $res.remoteVersion, $res.remoteCommit, $res.commitMessage)
             $choice = [System.Windows.MessageBox]::Show($ask, $t.UpdateTitle, "YesNo", "Question")
             if ($choice -eq [System.Windows.MessageBoxResult]::Yes) {
-                $up = Invoke-RestMethod -Uri "$baseUrl/api/update/apply" -Method Post -TimeoutSec 60 -ErrorAction Stop
+                $up = Invoke-RestMethod -Uri "$baseUrl/api/update/apply" -Method Post -Headers (Get-SessionHeaders) -TimeoutSec 60 -ErrorAction Stop
                 $doneMsg = [string]::Format($t.UpdateDone, $up.commit)
                 [System.Windows.MessageBox]::Show($doneMsg, $t.UpdateTitle, "OK", "Information") | Out-Null
             }
@@ -775,21 +815,41 @@ $BtnBrowse.Add_Click({
     $t = Get-T
     $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
     $dlg.Description = $t.BrowseDesc
-    if (Test-Path $TxtDir.Text) { $dlg.SelectedPath = $TxtDir.Text }
+    if (Test-Path -LiteralPath $TxtDir.Text) { $dlg.SelectedPath = $TxtDir.Text }
     if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         $TxtDir.Text = $dlg.SelectedPath
     }
 })
 
+function Test-DangerousWatchDir($dirPath) {
+    if (-not $dirPath) { return $true }
+    try {
+        $full = [System.IO.Path]::GetFullPath($dirPath).TrimEnd('\', '/').ToLowerInvariant()
+        $root = [System.IO.Path]::GetPathRoot($full).TrimEnd('\', '/').ToLowerInvariant()
+        if ($full -eq $root) { return $true }
+        $homeNorm = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\', '/').ToLowerInvariant()
+        if ($full -eq $homeNorm) { return $true }
+        $blocked = @('c:\users', 'c:\windows', 'c:\program files', 'c:\program files (x86)', 'c:\programdata')
+        return ($blocked -contains $full)
+    } catch {
+        return $true
+    }
+}
+
 $BtnSave.Add_Click({
     $t = Get-T
     $finalKey = if ($script:showingKey) { $TxtApiKey.Text.Trim() } else { $PwdApiKey.Password.Trim() }
     $newDir = $TxtDir.Text.Trim()
+    if (Test-DangerousWatchDir $newDir) {
+        [System.Windows.MessageBox]::Show($t.DangerousDirMsg, $t.InvalidDirTitle, "OK", "Warning") | Out-Null
+        return
+    }
     $modeIdx = if ($CmbMode.SelectedIndex -ge 0) { $CmbMode.SelectedIndex } else { 0 }
     $modeVal = $MODE_VALUES[$modeIdx]
     $idleVal = 60
     [void][int]::TryParse($TxtIdle.Text.Trim(), [ref]$idleVal)
     if ($idleVal -lt 0) { $idleVal = 0 }
+    if ($idleVal -gt 1440) { $idleVal = 1440 }
 
     Save-EnvMap $envFile @{
         "GEMINI_API_KEY"       = $finalKey
@@ -800,7 +860,7 @@ $BtnSave.Add_Click({
         "IDLE_TIMEOUT_MINUTES" = [string]$idleVal
     }
 
-    if ($newDir -and (Test-Path $newDir)) {
+    if ($newDir -and (Test-Path -LiteralPath $newDir)) {
         try {
             $ws = New-Object -ComObject WScript.Shell
             $s = $ws.CreateShortcut((Join-Path $newDir "Start Transcriber.lnk"))

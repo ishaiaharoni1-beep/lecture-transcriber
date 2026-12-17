@@ -19,14 +19,22 @@ export function formatElapsed(ms) {
 
 export function notifyDesktop(title, message, enabled = true) {
   if (!enabled) return;
+  const cleanTitle = String(title ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').trim();
+  const cleanMsg = String(message ?? '').replace(/\r?\n/g, ' ').replace(/[\x00-\x1f\x7f]/g, ' ').trim();
+
   if (process.platform === 'darwin') {
     try {
-      const safeTitle = String(title).replace(/"/g, '\\"');
-      const safeMsg = String(message).replace(/"/g, '\\"').replace(/\n/g, ' ');
-      const child = spawn('osascript', ['-e', `display notification "${safeMsg}" with title "${safeTitle}"`], {
-        detached: true,
-        stdio: 'ignore',
-      });
+      const child = spawn(
+        'osascript',
+        [
+          '-e', 'on run argv',
+          '-e', 'display notification (item 2 of argv) with title (item 1 of argv)',
+          '-e', 'end run',
+          cleanTitle,
+          cleanMsg,
+        ],
+        { detached: true, stdio: 'ignore' },
+      );
       child.unref();
     } catch {
       // Best-effort notifications
@@ -35,15 +43,14 @@ export function notifyDesktop(title, message, enabled = true) {
   }
   if (process.platform !== 'win32') return;
   try {
-    const safeTitle = String(title).replace(/'/g, "''");
-    const safeMsg = String(message).replace(/'/g, "''");
+    // Static script reads values exclusively from environment variables — immune to quote/Unicode injection
     const psScript = [
       'Add-Type -AssemblyName System.Windows.Forms;',
       '$n = New-Object System.Windows.Forms.NotifyIcon;',
       '$n.Icon = [System.Drawing.SystemIcons]::Information;',
       '$n.BalloonTipIcon = [System.Windows.Forms.ToolTipIcon]::Info;',
-      `$n.BalloonTipTitle = '${safeTitle}';`,
-      `$n.BalloonTipText = '${safeMsg}';`,
+      '$n.BalloonTipTitle = $env:LT_NOTIFY_TITLE;',
+      '$n.BalloonTipText = $env:LT_NOTIFY_MSG;',
       '$n.Visible = $true;',
       '$n.ShowBalloonTip(5000);',
       'Start-Sleep -Seconds 6;',
@@ -53,6 +60,11 @@ export function notifyDesktop(title, message, enabled = true) {
     const child = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psScript], {
       detached: true,
       stdio: 'ignore',
+      env: {
+        ...process.env,
+        LT_NOTIFY_TITLE: cleanTitle,
+        LT_NOTIFY_MSG: cleanMsg,
+      },
     });
     child.unref();
   } catch {
@@ -136,11 +148,13 @@ export class ProgressTracker {
     if (!this.statsFile) return;
     try {
       fs.mkdirSync(path.dirname(this.statsFile), { recursive: true });
+      const tmpPath = `${this.statsFile}.tmp`;
       fs.writeFileSync(
-        this.statsFile,
+        tmpPath,
         JSON.stringify({ totalUsage: this.totalUsage, history: this.history.slice(0, 30) }, null, 2),
         'utf8',
       );
+      fs.renameSync(tmpPath, this.statsFile);
     } catch {
       // Ignore stats save errors
     }
@@ -170,7 +184,8 @@ export class ProgressTracker {
 
   _setTerminalTitle(text) {
     if (process.stdout.isTTY) {
-      process.stdout.write(`\x1b]0;${text}\x07`);
+      const safe = String(text ?? '').replace(/[\x00-\x1f\x7f]/g, '');
+      process.stdout.write(`\x1b]0;${safe}\x07`);
     }
   }
 

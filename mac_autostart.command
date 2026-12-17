@@ -4,6 +4,14 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 NODE_BIN="$(command -v node)"
 PLIST="$HOME/Library/LaunchAgents/com.lecture.transcriber.plist"
 
+xml_escape() {
+  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&apos;/g"
+}
+
+NODE_BIN_XML="$(xml_escape "$NODE_BIN")"
+DIR_XML="$(xml_escape "$DIR")"
+MAIN_XML="$(xml_escape "$DIR/main.js")"
+
 mkdir -p "$HOME/Library/LaunchAgents"
 
 cat > "$PLIST" <<EOF
@@ -15,11 +23,11 @@ cat > "$PLIST" <<EOF
   <string>com.lecture.transcriber</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$NODE_BIN</string>
-    <string>$DIR/main.js</string>
+    <string>$NODE_BIN_XML</string>
+    <string>$MAIN_XML</string>
   </array>
   <key>WorkingDirectory</key>
-  <string>$DIR</string>
+  <string>$DIR_XML</string>
   <key>RunAtLoad</key>
   <true/>
 </dict>

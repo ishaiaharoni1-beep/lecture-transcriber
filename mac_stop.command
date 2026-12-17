@@ -10,5 +10,10 @@ if [ -f ".env" ]; then
   fi
 fi
 
-curl -sf -X POST "http://127.0.0.1:$PORT/api/shutdown" >/dev/null 2>&1 || true
+TOKEN=""
+if [ -f ".session_token" ]; then
+  TOKEN=$(tr -d '[:space:]' < .session_token)
+fi
+
+curl -sf -X POST -H "X-LT-Token: $TOKEN" "http://127.0.0.1:$PORT/api/shutdown" >/dev/null 2>&1 || true
 echo "Lecture Transcriber stopped."

@@ -172,10 +172,17 @@ function buildAdtsHeader(frameLength, profile, freqIdx, channelConfig) {
   return header;
 }
 
+const MAX_MOOV_BYTES = 128 * 1024 * 1024; // 128 MB
+const MAX_SAMPLE_COUNT = 20_000_000;
+const MAX_SAMPLE_BYTES = 16 * 1024 * 1024; // 16 MB
+const MAX_BOX_ITERATIONS = 100_000;
+
 function findMoovBoxInFile(fd, fileSize) {
   let pos = 0;
+  let iterations = 0;
   const headerBuf = Buffer.alloc(16);
-  while (pos + 8 <= fileSize) {
+  while (pos + 8 <= fileSize && iterations < MAX_BOX_ITERATIONS) {
+    iterations++;
     const bytesRead = fs.readSync(fd, headerBuf, 0, Math.min(16, fileSize - pos), pos);
     if (bytesRead < 8) break;
     let size = headerBuf.readUInt32BE(0);
@@ -184,17 +191,21 @@ function findMoovBoxInFile(fd, fileSize) {
 
     if (size === 1) {
       if (bytesRead < 16) break;
-      size = Number(headerBuf.readBigUInt64BE(8));
+      const bigSize = headerBuf.readBigUInt64BE(8);
+      if (bigSize > BigInt(fileSize - pos)) break;
+      size = Number(bigSize);
       headerSize = 16;
     } else if (size === 0) {
       size = fileSize - pos;
     }
 
-    if (size < headerSize) break;
+    if (size < headerSize || pos + size > fileSize) break;
     if (type === 'moov') {
       return { offset: pos + headerSize, length: size - headerSize };
     }
-    pos += size;
+    const nextPos = pos + size;
+    if (nextPos <= pos) break;
+    pos = nextPos;
   }
   return null;
 }
@@ -212,14 +223,16 @@ function parseAudioTrackFromMoov(moovBuf) {
     if (handlerType !== 'soun') continue;
 
     const mdhd = findChildBox(moovBuf, mdia.dataStart, mdia.end, 'mdhd');
-    if (!mdhd) continue;
+    if (!mdhd || mdhd.dataStart + 20 > mdhd.end) continue;
     const mdhdVersion = moovBuf[mdhd.dataStart];
+    if (mdhdVersion !== 0 && mdhd.dataStart + 32 > mdhd.end) continue;
     const timescale = mdhdVersion === 0
       ? moovBuf.readUInt32BE(mdhd.dataStart + 12)
       : moovBuf.readUInt32BE(mdhd.dataStart + 20);
     const durationUnits = mdhdVersion === 0
       ? moovBuf.readUInt32BE(mdhd.dataStart + 16)
       : Number(moovBuf.readBigUInt64BE(mdhd.dataStart + 24));
+    if (timescale <= 0) continue;
 
     const minf = findChildBox(moovBuf, mdia.dataStart, mdia.end, 'minf');
     if (!minf) continue;
@@ -238,9 +251,13 @@ function parseAudioTrackFromMoov(moovBuf) {
     const aacConfig = parseStsdMp4a(moovBuf, stsd, timescale);
     if (!aacConfig) continue;
 
-    // Parse stsz
+    // Parse stsz with strict bounds validation
+    if (stsz.dataStart + 12 > stsz.end) continue;
     const fixedSampleSize = moovBuf.readUInt32BE(stsz.dataStart + 4);
     const sampleCount = moovBuf.readUInt32BE(stsz.dataStart + 8);
+    if (sampleCount === 0 || sampleCount > MAX_SAMPLE_COUNT) continue;
+    if (fixedSampleSize === 0 && stsz.dataStart + 12 + sampleCount * 4 > stsz.end) continue;
+
     const sampleSizes = new Uint32Array(sampleCount);
     if (fixedSampleSize > 0) {
       sampleSizes.fill(fixedSampleSize);
@@ -252,17 +269,21 @@ function parseAudioTrackFromMoov(moovBuf) {
       }
     }
 
-    // Parse stco / co64
+    // Parse stco / co64 with strict bounds validation
     const chunkOffsets = [];
     if (stco) {
+      if (stco.dataStart + 8 > stco.end) continue;
       const count = moovBuf.readUInt32BE(stco.dataStart + 4);
+      if (stco.dataStart + 8 + count * 4 > stco.end) continue;
       let off = stco.dataStart + 8;
       for (let i = 0; i < count; i++) {
         chunkOffsets.push(moovBuf.readUInt32BE(off));
         off += 4;
       }
     } else {
+      if (co64.dataStart + 8 > co64.end) continue;
       const count = moovBuf.readUInt32BE(co64.dataStart + 4);
+      if (co64.dataStart + 8 + count * 8 > co64.end) continue;
       let off = co64.dataStart + 8;
       for (let i = 0; i < count; i++) {
         chunkOffsets.push(Number(moovBuf.readBigUInt64BE(off)));
@@ -270,8 +291,10 @@ function parseAudioTrackFromMoov(moovBuf) {
       }
     }
 
-    // Parse stsc
+    // Parse stsc with strict bounds validation
+    if (stsc.dataStart + 8 > stsc.end) continue;
     const stscCount = moovBuf.readUInt32BE(stsc.dataStart + 4);
+    if (stsc.dataStart + 8 + stscCount * 12 > stsc.end) continue;
     const stscEntries = [];
     let stscOff = stsc.dataStart + 8;
     for (let i = 0; i < stscCount; i++) {
@@ -282,8 +305,10 @@ function parseAudioTrackFromMoov(moovBuf) {
       stscOff += 12;
     }
 
-    // Parse stts
+    // Parse stts with strict bounds validation
+    if (stts.dataStart + 8 > stts.end) continue;
     const sttsCount = moovBuf.readUInt32BE(stts.dataStart + 4);
+    if (stts.dataStart + 8 + sttsCount * 8 > stts.end) continue;
     const sttsEntries = [];
     let sttsOff = stts.dataStart + 8;
     for (let i = 0; i < sttsCount; i++) {
@@ -310,17 +335,19 @@ function parseAudioTrackFromMoov(moovBuf) {
 
 /**
  * Extract AAC audio from an MP4/M4V/MOV file into ADTS .aac chunks using pure Node.js.
- * Returns null if the file is not an MP4 with an AAC track.
+ * Returns null if the file is not an MP4 with an AAC track or has invalid bounds.
  */
 export function extractMp4AacChunks(videoPath, outputDir, chunkMinutes = 10) {
   const fd = fs.openSync(videoPath, 'r');
+  let outFd = null;
   try {
     const { size: fileSize } = fs.fstatSync(fd);
     const moovInfo = findMoovBoxInFile(fd, fileSize);
-    if (!moovInfo) return null;
+    if (!moovInfo || moovInfo.length <= 0 || moovInfo.length > MAX_MOOV_BYTES) return null;
 
     const moovBuf = Buffer.alloc(moovInfo.length);
-    fs.readSync(fd, moovBuf, 0, moovInfo.length, moovInfo.offset);
+    const moovBytesRead = fs.readSync(fd, moovBuf, 0, moovInfo.length, moovInfo.offset);
+    if (moovBytesRead < moovInfo.length) return null;
 
     const track = parseAudioTrackFromMoov(moovBuf);
     if (!track || track.sampleSizes.length === 0) return null;
@@ -336,11 +363,13 @@ export function extractMp4AacChunks(videoPath, outputDir, chunkMinutes = 10) {
     let currentTimeUnits = 0;
     let sIdx = 0;
     for (const entry of sttsEntries) {
-      for (let i = 0; i < entry.count && sIdx < totalSamples; i++) {
+      const limit = Math.min(entry.count, totalSamples - sIdx);
+      for (let i = 0; i < limit; i++) {
         sampleStartSec[sIdx] = currentTimeUnits / timescale;
         currentTimeUnits += entry.delta;
         sIdx++;
       }
+      if (sIdx >= totalSamples) break;
     }
     const totalDurationSec = Math.max(track.durationSec, currentTimeUnits / timescale);
 
@@ -349,13 +378,14 @@ export function extractMp4AacChunks(videoPath, outputDir, chunkMinutes = 10) {
     let sampleCursor = 0;
     for (let entryIdx = 0; entryIdx < stscEntries.length; entryIdx++) {
       const entry = stscEntries[entryIdx];
+      if (entry.firstChunk < 1) continue;
       const nextFirstChunk = entryIdx + 1 < stscEntries.length
-        ? stscEntries[entryIdx + 1].firstChunk
+        ? Math.min(stscEntries[entryIdx + 1].firstChunk, chunkOffsets.length + 1)
         : chunkOffsets.length + 1;
 
-      for (let chunkNum = entry.firstChunk; chunkNum < nextFirstChunk; chunkNum++) {
+      for (let chunkNum = entry.firstChunk; chunkNum < nextFirstChunk && sampleCursor < totalSamples; chunkNum++) {
         let offset = chunkOffsets[chunkNum - 1];
-        if (offset === undefined) break;
+        if (offset === undefined || offset < 0 || offset >= fileSize) break;
         for (let k = 0; k < entry.samplesPerChunk && sampleCursor < totalSamples; k++) {
           sampleOffsets[sampleCursor] = offset;
           offset += sampleSizes[sampleCursor];
@@ -367,7 +397,6 @@ export function extractMp4AacChunks(videoPath, outputDir, chunkMinutes = 10) {
     const chunks = [];
     let chunkIndex = 1;
     let currentChunkStartSec = 0;
-    let outFd = null;
     let currentOutPath = null;
 
     const openNewChunk = (startSec) => {
@@ -403,10 +432,14 @@ export function extractMp4AacChunks(videoPath, outputDir, chunkMinutes = 10) {
 
       const len = sampleSizes[i];
       const offset = sampleOffsets[i];
-      if (len === 0 || offset === undefined) continue;
+      if (len === 0 || len > MAX_SAMPLE_BYTES || offset === undefined || offset < 0 || offset + len > fileSize) {
+        continue;
+      }
 
-      const sampleBuf = Buffer.allocUnsafe(len);
-      fs.readSync(fd, sampleBuf, 0, len, offset);
+      // Zero-initialized buffer + strict bytesRead verification prevents heap memory disclosure
+      const sampleBuf = Buffer.alloc(len);
+      const bytesRead = fs.readSync(fd, sampleBuf, 0, len, offset);
+      if (bytesRead !== len) continue;
       const adts = buildAdtsHeader(len, aacConfig.profile, aacConfig.freqIdx, aacConfig.channelConfig);
       fs.writeSync(outFd, adts);
       fs.writeSync(outFd, sampleBuf);
@@ -420,6 +453,13 @@ export function extractMp4AacChunks(videoPath, outputDir, chunkMinutes = 10) {
       method: 'pure-js-aac',
     };
   } finally {
+    if (outFd !== null) {
+      try {
+        fs.closeSync(outFd);
+      } catch {
+        // Ignore close failure
+      }
+    }
     fs.closeSync(fd);
   }
 }
@@ -429,6 +469,7 @@ export function extractMp4AacChunks(videoPath, outputDir, chunkMinutes = 10) {
  */
 export async function extractWithFfmpeg(videoPath, outputDir, chunkMinutes = 10) {
   const ffmpegBin = ffmpegStatic && fs.existsSync(ffmpegStatic) ? ffmpegStatic : 'ffmpeg';
+  const resolvedVideo = path.resolve(videoPath);
 
   fs.mkdirSync(outputDir, { recursive: true });
   const segmentSec = chunkMinutes * 60;
@@ -436,7 +477,8 @@ export async function extractWithFfmpeg(videoPath, outputDir, chunkMinutes = 10)
 
   await execFileAsync(ffmpegBin, [
     '-y',
-    '-i', videoPath,
+    '-protocol_whitelist', 'file',
+    '-i', resolvedVideo,
     '-vn',
     '-ac', '1',
     '-ar', '16000',

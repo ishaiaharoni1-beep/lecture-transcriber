@@ -1,4 +1,6 @@
 import http from 'node:http';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
 
 const DASHBOARD_HTML = `<!DOCTYPE html>
 <html lang="en" dir="ltr">
@@ -321,9 +323,9 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           </div>
 
           <div class="field">
-            <label data-i18n="githubRepoLbl">GitHub Repository for 1-Click Updates (optional, e.g. owner/repo):</label>
+            <label data-i18n="githubRepoLbl">GitHub Repository for 1-Click Updates (read-only for security; edit .env to change):</label>
             <div class="input-row">
-              <input type="text" id="githubRepoInput" placeholder="owner/lecture-transcriber" />
+              <input type="text" id="githubRepoInput" readonly style="opacity: 0.72; cursor: not-allowed;" />
             </div>
           </div>
 
@@ -403,7 +405,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         modeDiarizeSmart: 'Hybrid (Recommended): Speaker Diarization + Light Cleanup',
         modeDiarizeVerbatim: 'Speaker Diarization + Timestamps (Verbatim)',
         modeSmart: 'Smart Clean Transcript (No Speaker Diarization)',
-        githubRepoLbl: 'GitHub Repository for 1-Click Updates (optional, e.g. owner/repo):',
+        githubRepoLbl: 'GitHub Repository for 1-Click Updates (locked for security; edit .env to change):',
         idleLbl: 'Auto-Shutdown After Idle Minutes (0 = never stop):',
         saveBtn: 'Save & Apply',
         historyTitle: 'Recent Transcriptions',
@@ -466,7 +468,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         modeDiarizeSmart: 'משולב (מומלץ): חלוקה לדוברים + ניקוי קל וזיהוי מרצה/סטודנט',
         modeDiarizeVerbatim: 'חלוקה לדוברים + חותמות זמן (verbatim מילה במילה)',
         modeSmart: 'תמלול חכם נקי (ללא חלוקה לדוברים)',
-        githubRepoLbl: 'מאגר GitHub לעדכונים בלחיצה (אופציונלי, למשל owner/repo):',
+        githubRepoLbl: 'מאגר GitHub לעדכונים בלחיצה (נעול לאבטחה; לשינוי יש לערוך ישירות ב-.env):',
         idleLbl: 'כיבוי אוטומטי לאחר דקות ללא קבצים (0 = ללא כיבוי):',
         saveBtn: 'שמור והחל שינויים',
         historyTitle: 'היסטוריית תמלולים אחרונים',
@@ -492,6 +494,13 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         confirmUpdate: (c, m) => 'נמצא עדכון חדש (' + c + ': ' + m + ').\\nלהתקין עכשיו? ה-.env וההיסטוריה שלך יישמרו.',
         updatedOk: (c) => 'העדכון הותקן בהצלחה (' + c + ')!\\nקליק ימני על האייקון במגש -> "הפעל מחדש שירות".',
       },
+    };
+
+    const SESSION_TOKEN = '__LT_SESSION_TOKEN__';
+    const authHeaders = (json = false) => {
+      const h = { 'X-LT-Token': SESSION_TOKEN };
+      if (json) h['Content-Type'] = 'application/json';
+      return h;
     };
 
     const detectLang = () => {
@@ -524,7 +533,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       localStorage.setItem('lt_lang', currentLang);
       applyLanguage();
       loadSettings();
-      refresh();
+      refreshOnce();
     });
 
     async function loadModels() {
@@ -535,7 +544,12 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         const fillList = (id, items) => {
           if (!Array.isArray(items) || items.length === 0) return;
           const dl = document.getElementById(id);
-          dl.innerHTML = items.map((m) => '<option value="' + m + '"></option>').join('');
+          dl.replaceChildren();
+          for (const m of items) {
+            const opt = document.createElement('option');
+            opt.value = String(m);
+            dl.appendChild(opt);
+          }
         };
         fillList('transcribeModelsList', d.transcribeModels);
         fillList('summaryModelsList', d.summaryModels);
@@ -578,7 +592,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           alert(tr.upToDate('v' + (d.remoteVersion || d.localVersion) + ' · ' + d.remoteCommit));
         } else if (confirm(tr.confirmUpdate('v' + (d.remoteVersion || '?') + ' · ' + d.remoteCommit, d.commitMessage))) {
           btn.textContent = tr.updating;
-          const upRes = await fetch('/api/update/apply', { method: 'POST' });
+          const upRes = await fetch('/api/update/apply', { method: 'POST', headers: authHeaders(false) });
           const upData = await upRes.json();
           if (upRes.ok) {
             alert(tr.updatedOk(upData.commit));
@@ -597,7 +611,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     document.getElementById('browseBtn').addEventListener('click', async () => {
       const msg = document.getElementById('saveMsg');
       try {
-        const res = await fetch('/api/browse-folder', { method: 'POST' });
+        const res = await fetch('/api/browse-folder', { method: 'POST', headers: authHeaders(false) });
         const d = await res.json();
         if (d.path) {
           document.getElementById('watchDirInput').value = d.path;
@@ -613,7 +627,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       const msg = document.getElementById('saveMsg');
       const res = await fetch('/api/settings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders(true),
         body: JSON.stringify({ clearApiKey: true }),
       });
       if (res.ok) {
@@ -632,7 +646,6 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         transcribeModel: document.getElementById('transcribeModelInput').value.trim(),
         summaryModel: document.getElementById('summaryModelInput').value.trim(),
         transcribeMode: document.getElementById('transcribeModeSelect').value,
-        githubRepo: document.getElementById('githubRepoInput').value.trim(),
         idleTimeoutMinutes: Number(document.getElementById('idleMinutesInput').value),
       };
       const newKey = document.getElementById('apiKeyInput').value.trim();
@@ -640,7 +653,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 
       const res = await fetch('/api/settings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders(true),
         body: JSON.stringify(payload),
       });
       const d = await res.json();
@@ -649,14 +662,14 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         msg.style.color = '#86efac';
         msg.textContent = tr.savedOk;
         loadSettings();
-        refresh();
+        refreshOnce();
       } else {
         msg.style.color = '#fca5a5';
         msg.textContent = d.error || ('HTTP ' + res.status);
       }
     });
 
-    async function refresh() {
+    async function refreshOnce() {
       const tr = t();
       try {
         const res = await fetch('/api/status', { cache: 'no-store' });
@@ -666,7 +679,8 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 
         const dot = document.getElementById('statusDot');
         const statusText = document.getElementById('statusText');
-        dot.className = 'dot ' + d.state;
+        const safeState = ['idle', 'processing', 'error', 'sleeping'].includes(d.state) ? d.state : 'idle';
+        dot.className = 'dot ' + safeState;
         if (d.state === 'processing') {
           statusText.textContent = tr.statusProcessing(Math.round(d.percent));
           document.title = Math.round(d.percent) + '% – ' + (d.currentFile || tr.pageTitle);
@@ -689,7 +703,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         document.getElementById('currentFileLabel').textContent = d.currentFile
           ? '🎬 ' + d.currentFile
           : tr.noActiveFile;
-        document.getElementById('progressBar').style.width = (d.state === 'processing' ? d.percent : 0) + '%';
+        document.getElementById('progressBar').style.width = (d.state === 'processing' ? Math.max(0, Math.min(100, Number(d.percent) || 0)) : 0) + '%';
         document.getElementById('percentText').textContent = (d.state === 'processing' ? Math.round(d.percent) : 0) + '%';
         document.getElementById('stageText').textContent = d.detail ? (d.stage + ' (' + d.detail + ')') : d.stage;
         document.getElementById('elapsedText').textContent = d.state === 'processing' ? (tr.elapsedPrefix + d.elapsed) : '';
@@ -702,12 +716,28 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           errBox.style.display = 'none';
         }
 
-        const q = d.queue || [];
+        const q = Array.isArray(d.queue) ? d.queue : [];
         document.getElementById('queueCount').textContent = tr.filesCount(q.length);
         const qList = document.getElementById('queueList');
-        qList.innerHTML = q.length
-          ? q.map((name, idx) => '<li class="queue-item"><span>' + (idx + 1) + '. ' + name + '</span><span class="muted">' + tr.queuedBadge + '</span></li>').join('')
-          : '<li class="muted">' + tr.queueEmpty + '</li>';
+        qList.replaceChildren();
+        if (q.length) {
+          q.forEach((name, idx) => {
+            const li = document.createElement('li');
+            li.className = 'queue-item';
+            const left = document.createElement('span');
+            left.textContent = (idx + 1) + '. ' + String(name);
+            const right = document.createElement('span');
+            right.className = 'muted';
+            right.textContent = tr.queuedBadge;
+            li.append(left, right);
+            qList.appendChild(li);
+          });
+        } else {
+          const emptyLi = document.createElement('li');
+          emptyLi.className = 'muted';
+          emptyLi.textContent = tr.queueEmpty;
+          qList.appendChild(emptyLi);
+        }
 
         const cu = d.currentUsage || {};
         const tu = d.totalUsage || {};
@@ -718,19 +748,44 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         document.getElementById('totRequests').textContent = fmt(tu.apiRequests);
         document.getElementById('totCost').textContent = '$' + Number(tu.estimatedCostUsd || 0).toFixed(3);
 
-        const hist = d.history || [];
+        const hist = Array.isArray(d.history) ? d.history : [];
         const tbody = document.getElementById('historyBody');
         const locale = currentLang === 'he' ? 'he-IL' : undefined;
-        tbody.innerHTML = hist.length
-          ? hist.map((h) => {
-              const dt = new Date(h.completedAt).toLocaleString(locale);
-              const badge = h.status === 'completed'
-                ? '<span class="badge-ok">' + tr.doneBadge + '</span>'
-                : '<span class="badge-err">' + tr.errBadge + '</span>';
-              const tok = h.usage ? fmt(h.usage.totalTokens) : '-';
-              return '<tr><td>' + h.fileName + '</td><td>' + badge + '</td><td>' + (h.elapsed || '-') + '</td><td>' + tok + '</td><td class="muted">' + dt + '</td></tr>';
-            }).join('')
-          : '<tr><td colspan="5" class="muted">' + tr.historyEmpty + '</td></tr>';
+        tbody.replaceChildren();
+        if (hist.length) {
+          for (const h of hist) {
+            const trEl = document.createElement('tr');
+            const tdFile = document.createElement('td');
+            tdFile.textContent = String(h.fileName || '');
+
+            const tdStatus = document.createElement('td');
+            const badge = document.createElement('span');
+            badge.className = h.status === 'completed' ? 'badge-ok' : 'badge-err';
+            badge.textContent = h.status === 'completed' ? tr.doneBadge : tr.errBadge;
+            tdStatus.appendChild(badge);
+
+            const tdElapsed = document.createElement('td');
+            tdElapsed.textContent = String(h.elapsed || '-');
+
+            const tdTok = document.createElement('td');
+            tdTok.textContent = h.usage ? fmt(h.usage.totalTokens) : '-';
+
+            const tdDate = document.createElement('td');
+            tdDate.className = 'muted';
+            tdDate.textContent = new Date(h.completedAt).toLocaleString(locale);
+
+            trEl.append(tdFile, tdStatus, tdElapsed, tdTok, tdDate);
+            tbody.appendChild(trEl);
+          }
+        } else {
+          const trEmpty = document.createElement('tr');
+          const tdEmpty = document.createElement('td');
+          tdEmpty.colSpan = 5;
+          tdEmpty.className = 'muted';
+          tdEmpty.textContent = tr.historyEmpty;
+          trEmpty.appendChild(tdEmpty);
+          tbody.appendChild(trEmpty);
+        }
 
         document.getElementById('logsPre').textContent = (d.recentLogs || []).join('\\n');
       } catch {
@@ -739,31 +794,79 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       }
     }
 
+    async function pollLoop() {
+      await refreshOnce();
+      setTimeout(pollLoop, 1500);
+    }
+
     applyLanguage();
     loadModels();
     loadSettings();
-    refresh();
-    setInterval(refresh, 1500);
+    pollLoop();
   </script>
 </body>
 </html>`;
 
+const MAX_JSON_BODY_BYTES = 100_000;
+
+const BASE_SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+};
+
+const HTML_CSP = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+class HttpError extends Error {
+  constructor(statusCode, message) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
+
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
-    let data = '';
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
     req.on('data', (chunk) => {
-      data += chunk;
-      if (data.length > 100_000) reject(new Error('Request body too large'));
+      if (settled) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_JSON_BODY_BYTES) {
+        req.destroy();
+        fail(new HttpError(413, 'Request body too large'));
+        return;
+      }
+      chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
       try {
-        resolve(data ? JSON.parse(data) : {});
-      } catch (err) {
-        reject(err);
+        const raw = Buffer.concat(chunks).toString('utf8');
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(new HttpError(400, 'Invalid JSON body'));
       }
     });
-    req.on('error', reject);
+    req.on('aborted', () => fail(new HttpError(400, 'Request aborted')));
+    req.on('error', fail);
   });
+}
+
+function timingSafeTokenEqual(provided, expected) {
+  if (typeof provided !== 'string' || typeof expected !== 'string') return false;
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 export class DashboardServer {
@@ -771,6 +874,8 @@ export class DashboardServer {
     port = 4789,
     progress,
     logger = null,
+    sessionToken = null,
+    sessionTokenFile = null,
     onShutdown = null,
     getSettings = null,
     onSaveSettings = null,
@@ -782,6 +887,8 @@ export class DashboardServer {
     this.port = port;
     this.progress = progress;
     this.logger = logger;
+    this.sessionToken = sessionToken || crypto.randomBytes(32).toString('hex');
+    this.sessionTokenFile = sessionTokenFile;
     this.onShutdown = onShutdown;
     this.getSettings = getSettings;
     this.onSaveSettings = onSaveSettings;
@@ -792,85 +899,152 @@ export class DashboardServer {
     this.server = null;
   }
 
+  _isAllowedHost(hostHeader) {
+    if (!hostHeader) return false;
+    const h = String(hostHeader).trim().toLowerCase();
+    return (
+      h === `127.0.0.1:${this.port}` ||
+      h === `localhost:${this.port}` ||
+      h === `[::1]:${this.port}`
+    );
+  }
+
+  _isAllowedOrigin(originHeader) {
+    if (!originHeader) return true; // Non-browser local clients (PowerShell, curl) omit Origin
+    const o = String(originHeader).trim().toLowerCase();
+    return (
+      o === `http://127.0.0.1:${this.port}` ||
+      o === `http://localhost:${this.port}` ||
+      o === `http://[::1]:${this.port}`
+    );
+  }
+
+  _verifyLocalRequest(req, { requireCsrf = false, requireJson = false } = {}) {
+    if (!this._isAllowedHost(req.headers.host)) {
+      throw new HttpError(403, 'Forbidden: invalid Host header');
+    }
+    if (!this._isAllowedOrigin(req.headers.origin)) {
+      throw new HttpError(403, 'Forbidden: cross-origin request blocked');
+    }
+    const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+      throw new HttpError(403, 'Forbidden: cross-site browser request blocked');
+    }
+    if (requireCsrf) {
+      const provided = req.headers['x-lt-token'];
+      if (!timingSafeTokenEqual(provided, this.sessionToken)) {
+        throw new HttpError(403, 'Forbidden: missing or invalid session token');
+      }
+    }
+    if (requireJson) {
+      const ct = String(req.headers['content-type'] || '').toLowerCase();
+      if (!ct.startsWith('application/json')) {
+        throw new HttpError(415, 'Content-Type must be application/json');
+      }
+    }
+  }
+
+  _sendJson(res, statusCode, payload, extraHeaders = {}) {
+    res.writeHead(statusCode, {
+      ...BASE_SECURITY_HEADERS,
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...extraHeaders,
+    });
+    res.end(JSON.stringify(payload));
+  }
+
   async start() {
     this.server = http.createServer(async (req, res) => {
       try {
-        if (req.url === '/api/status' && req.method === 'GET') {
-          const snapshot = this.progress.getSnapshot();
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-          res.end(JSON.stringify(snapshot));
+        const reqPath = (req.url || '/').split('?')[0];
+
+        if (reqPath === '/api/status' && req.method === 'GET') {
+          this._verifyLocalRequest(req);
+          this._sendJson(res, 200, this.progress.getSnapshot());
           return;
         }
 
-        if (req.url === '/api/models' && req.method === 'GET') {
+        if (reqPath === '/api/models' && req.method === 'GET') {
+          this._verifyLocalRequest(req);
           const models = this.onListModels
             ? await this.onListModels()
             : { source: 'default', transcribeModels: [], summaryModels: [] };
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-          res.end(JSON.stringify(models));
+          this._sendJson(res, 200, models);
           return;
         }
 
-        if (req.url === '/api/settings' && req.method === 'GET') {
+        if (reqPath === '/api/settings' && req.method === 'GET') {
+          this._verifyLocalRequest(req);
           const settings = this.getSettings ? this.getSettings() : {};
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-          res.end(JSON.stringify(settings));
+          this._sendJson(res, 200, settings);
           return;
         }
 
-        if (req.url === '/api/settings' && req.method === 'POST') {
+        if (reqPath === '/api/settings' && req.method === 'POST') {
+          this._verifyLocalRequest(req, { requireCsrf: true, requireJson: true });
           const body = await readJsonBody(req);
           if (this.onSaveSettings) {
             await this.onSaveSettings(body);
           }
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: true }));
+          this._sendJson(res, 200, { ok: true });
           return;
         }
 
-        if (req.url === '/api/browse-folder' && req.method === 'POST') {
+        if (reqPath === '/api/browse-folder' && req.method === 'POST') {
+          this._verifyLocalRequest(req, { requireCsrf: true });
           const selected = this.onBrowseFolder ? await this.onBrowseFolder() : null;
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ path: selected || null }));
+          this._sendJson(res, 200, { path: selected || null });
           return;
         }
 
-        if (req.url === '/api/update/check' && req.method === 'GET') {
+        if (reqPath === '/api/update/check' && req.method === 'GET') {
+          this._verifyLocalRequest(req);
           const info = this.onCheckUpdate ? await this.onCheckUpdate() : { configured: false, message: 'Updater unavailable.' };
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-          res.end(JSON.stringify(info));
+          this._sendJson(res, 200, info);
           return;
         }
 
-        if (req.url === '/api/update/apply' && req.method === 'POST') {
+        if (reqPath === '/api/update/apply' && req.method === 'POST') {
+          this._verifyLocalRequest(req, { requireCsrf: true });
           const result = this.onApplyUpdate ? await this.onApplyUpdate() : { updated: false };
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify(result));
+          this._sendJson(res, 200, result);
           return;
         }
 
-        if (req.url === '/api/shutdown' && req.method === 'POST') {
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: true }));
+        if (reqPath === '/api/shutdown' && req.method === 'POST') {
+          this._verifyLocalRequest(req, { requireCsrf: true });
+          this._sendJson(res, 200, { ok: true });
           if (this.onShutdown) {
             setTimeout(() => this.onShutdown('DASHBOARD_EXIT'), 100);
           }
           return;
         }
 
-        if (req.url === '/' || req.url === '/index.html') {
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(DASHBOARD_HTML);
+        if ((reqPath === '/' || reqPath === '/index.html') && req.method === 'GET') {
+          this._verifyLocalRequest(req);
+          const html = DASHBOARD_HTML.replace('__LT_SESSION_TOKEN__', this.sessionToken);
+          res.writeHead(200, {
+            ...BASE_SECURITY_HEADERS,
+            'Content-Security-Policy': HTML_CSP,
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          res.end(html);
           return;
         }
 
-        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.writeHead(404, { ...BASE_SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Not Found');
       } catch (err) {
-        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ error: err.message || String(err) }));
+        const status = err instanceof HttpError ? err.statusCode : (err?.statusCode || 500);
+        const message = err?.message ? String(err.message) : 'Internal Server Error';
+        this._sendJson(res, status, { error: message });
       }
     });
+
+    this.server.requestTimeout = 30_000;
+    this.server.headersTimeout = 10_000;
 
     await new Promise((resolve, reject) => {
       this.server.once('error', reject);
@@ -880,10 +1054,28 @@ export class DashboardServer {
       });
     });
 
+    if (this.sessionTokenFile) {
+      try {
+        fs.writeFileSync(this.sessionTokenFile, this.sessionToken, { encoding: 'utf8', mode: 0o600 });
+        if (process.platform !== 'win32') {
+          fs.chmodSync(this.sessionTokenFile, 0o600);
+        }
+      } catch (err) {
+        this.logger?.warn(`Could not write session token file: ${err.message}`);
+      }
+    }
+
     this.logger?.info(`Dashboard available at http://127.0.0.1:${this.port}`);
   }
 
   async stop() {
+    if (this.sessionTokenFile) {
+      try {
+        if (fs.existsSync(this.sessionTokenFile)) fs.unlinkSync(this.sessionTokenFile);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
     if (!this.server) return;
     await new Promise((resolve) => this.server.close(() => resolve()));
     this.server = null;

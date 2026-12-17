@@ -35,6 +35,8 @@ if not exist ".env" (
 
 echo.
 echo Setup complete!
-echo - Run start.bat to test in a visible window.
+echo - Double-click settings.vbs to configure your API key and watch folder.
+echo - Double-click start_transcriber.vbs (or start.bat) to start silently in the System Tray.
+echo - Run start_console.bat to test in a visible console window.
 echo - Run install_autostart.bat to run silently on Windows startup.
 pause

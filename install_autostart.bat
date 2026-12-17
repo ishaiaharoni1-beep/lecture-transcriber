@@ -5,8 +5,9 @@ cd /d "%~dp0"
 set "STARTUP_DIR=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
 set "SHORTCUT=%STARTUP_DIR%\LectureTranscriber.lnk"
 set "TARGET=%~dp0start_tray.vbs"
+set "APP_DIR=%~dp0"
 
-powershell -NoProfile -Command "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('%SHORTCUT%'); $s.TargetPath = 'wscript.exe'; $s.Arguments = '\"%TARGET%\" --silent'; $s.WorkingDirectory = '%~dp0'; $s.Description = 'Automatic Lecture Transcriber (Silent Autostart)'; $s.Save()"
+powershell -NoProfile -Command "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut($env:SHORTCUT); $s.TargetPath = 'wscript.exe'; $s.Arguments = '\"' + $env:TARGET + '\" --silent'; $s.WorkingDirectory = $env:APP_DIR; $s.Description = 'Automatic Lecture Transcriber (Silent Autostart)'; $s.Save()"
 
 if errorlevel 1 (
   echo [ERROR] Failed to create Startup shortcut.

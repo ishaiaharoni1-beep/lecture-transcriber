@@ -3,7 +3,13 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, updateEnvFile, normalizeTranscribeMode } from './src/config.js';
+import {
+  loadConfig,
+  updateEnvFile,
+  normalizeTranscribeMode,
+  isDangerousWatchDir,
+  isValidModelId,
+} from './src/config.js';
 import { Logger } from './src/logger.js';
 import { ProgressTracker } from './src/progress.js';
 import { DashboardServer } from './src/dashboardServer.js';
@@ -13,6 +19,7 @@ import { checkForUpdates, applyUpdate } from './src/updater.js';
 
 const execFileAsync = promisify(execFile);
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
+const SESSION_TOKEN_FILE = path.join(APP_DIR, '.session_token');
 
 function maskApiKey(key) {
   if (!key || key === 'your_gemini_api_key_here') return '';
@@ -26,7 +33,8 @@ async function ensureLaunchShortcutInWatchDir(watchDir, logger) {
     try {
       const cmdPath = path.join(watchDir, 'Start Transcriber.command');
       const macStart = path.join(APP_DIR, 'mac_start.command');
-      const content = `#!/bin/bash\n"${macStart}"\n`;
+      const safeShellSingleQuoted = macStart.replace(/'/g, "'\\''");
+      const content = `#!/bin/bash\n'${safeShellSingleQuoted}'\n`;
       fs.writeFileSync(cmdPath, content, { encoding: 'utf8', mode: 0o755 });
       logger?.info(`Launch shortcut ready in watch folder: ${cmdPath}`);
     } catch (err) {
@@ -36,23 +44,30 @@ async function ensureLaunchShortcutInWatchDir(watchDir, logger) {
   }
   if (process.platform !== 'win32') return;
   try {
-    const shortcutPath = path.join(watchDir, 'Start Transcriber.lnk').replace(/'/g, "''");
-    const vbsPath = path.join(APP_DIR, 'start_tray.vbs').replace(/'/g, "''");
-    const appDirEsc = APP_DIR.replace(/'/g, "''");
+    const shortcutPath = path.join(watchDir, 'Start Transcriber.lnk');
+    const vbsPath = path.join(APP_DIR, 'start_tray.vbs');
 
+    // Static script reads paths from environment variables — immune to quote/Unicode injection
     const ps = [
-      `$ws = New-Object -ComObject WScript.Shell;`,
-      `$s = $ws.CreateShortcut('${shortcutPath}');`,
-      `$s.TargetPath = 'wscript.exe';`,
-      `$s.Arguments = '"${vbsPath}"';`,
-      `$s.WorkingDirectory = '${appDirEsc}';`,
-      `$s.IconLocation = 'shell32.dll,168';`,
-      `$s.Description = 'Launch Automatic Lecture Transcriber and Dashboard';`,
-      `$s.Save();`,
+      '$ws = New-Object -ComObject WScript.Shell;',
+      '$s = $ws.CreateShortcut($env:LT_SHORTCUT_PATH);',
+      "$s.TargetPath = 'wscript.exe';",
+      '$s.Arguments = \'"\' + $env:LT_VBS_PATH + \'"\';',
+      '$s.WorkingDirectory = $env:LT_APP_DIR;',
+      "$s.IconLocation = 'shell32.dll,168';",
+      "$s.Description = 'Launch Automatic Lecture Transcriber and Dashboard';",
+      '$s.Save();',
     ].join(' ');
 
-    await execFileAsync('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps]);
-    logger?.info(`Launch shortcut ready in watch folder: ${path.join(watchDir, 'Start Transcriber.lnk')}`);
+    await execFileAsync('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], {
+      env: {
+        ...process.env,
+        LT_SHORTCUT_PATH: shortcutPath,
+        LT_VBS_PATH: vbsPath,
+        LT_APP_DIR: APP_DIR,
+      },
+    });
+    logger?.info(`Launch shortcut ready in watch folder: ${shortcutPath}`);
   } catch (err) {
     logger?.warn(`Could not create launch shortcut in watch folder: ${err.message}`);
   }
@@ -71,16 +86,20 @@ async function browseWindowsFolder(initialDir) {
     }
   }
   if (process.platform !== 'win32') return null;
-  const safeInit = String(initialDir || '').replace(/'/g, "''");
   const ps = [
     'Add-Type -AssemblyName System.Windows.Forms;',
     '$d = New-Object System.Windows.Forms.FolderBrowserDialog;',
     "$d.Description = 'Select watch folder for automatic transcription';",
-    safeInit ? `$d.SelectedPath = '${safeInit}';` : '',
+    'if ($env:LT_INIT_DIR -and (Test-Path $env:LT_INIT_DIR)) { $d.SelectedPath = $env:LT_INIT_DIR }',
     'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }',
   ].join(' ');
 
-  const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-STA', '-Command', ps]);
+  const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-STA', '-Command', ps], {
+    env: {
+      ...process.env,
+      LT_INIT_DIR: String(initialDir || ''),
+    },
+  });
   return stdout.trim() || null;
 }
 
@@ -100,8 +119,8 @@ async function main() {
   let currentTranscribeModel = config.transcribeModel;
   let currentSummaryModel = config.summaryModel;
   let currentTranscribeMode = config.transcribeMode;
-  let currentGithubRepo = config.githubRepo;
-  let currentGithubToken = config.githubToken;
+  const currentGithubRepo = config.githubRepo;
+  const currentGithubToken = config.githubToken;
   const hasValidKey = Boolean(currentApiKey && currentApiKey !== 'your_gemini_api_key_here');
 
   if (!hasValidKey) {
@@ -153,6 +172,7 @@ async function main() {
     port: config.dashboardPort,
     progress,
     logger,
+    sessionTokenFile: SESSION_TOKEN_FILE,
     onShutdown: shutdown,
     getSettings: () => ({
       watchDir: watcher.watchDir,
@@ -165,6 +185,9 @@ async function main() {
       maskedApiKey: maskApiKey(currentApiKey),
     }),
     onSaveSettings: async (body) => {
+      if (!body || typeof body !== 'object') {
+        throw Object.assign(new Error('Invalid settings payload.'), { statusCode: 400 });
+      }
       const envUpdates = {};
       let rebuildTranscriber = false;
 
@@ -174,21 +197,30 @@ async function main() {
         rebuildTranscriber = true;
         logger.info('Cleared GEMINI_API_KEY from .env for safe sharing.');
       } else if (typeof body.geminiApiKey === 'string' && body.geminiApiKey.trim()) {
-        currentApiKey = body.geminiApiKey.trim();
+        const cleanedKey = body.geminiApiKey.replace(/[\r\n\0]/g, '').trim();
+        currentApiKey = cleanedKey;
         envUpdates.GEMINI_API_KEY = currentApiKey;
         rebuildTranscriber = true;
         logger.info('Updated GEMINI_API_KEY.');
       }
 
       if (typeof body.transcribeModel === 'string' && body.transcribeModel.trim()) {
-        currentTranscribeModel = body.transcribeModel.trim();
+        const m = body.transcribeModel.trim();
+        if (!isValidModelId(m)) {
+          throw Object.assign(new Error('Invalid transcription model ID.'), { statusCode: 400 });
+        }
+        currentTranscribeModel = m;
         envUpdates.TRANSCRIBE_MODEL = currentTranscribeModel;
         rebuildTranscriber = true;
         logger.info(`Updated TRANSCRIBE_MODEL to ${currentTranscribeModel}.`);
       }
 
       if (typeof body.summaryModel === 'string' && body.summaryModel.trim()) {
-        currentSummaryModel = body.summaryModel.trim();
+        const m = body.summaryModel.trim();
+        if (!isValidModelId(m)) {
+          throw Object.assign(new Error('Invalid summary model ID.'), { statusCode: 400 });
+        }
+        currentSummaryModel = m;
         envUpdates.SUMMARY_MODEL = currentSummaryModel;
         rebuildTranscriber = true;
         logger.info(`Updated SUMMARY_MODEL to ${currentSummaryModel}.`);
@@ -201,9 +233,18 @@ async function main() {
         logger.info(`Updated TRANSCRIBE_MODE to ${currentTranscribeMode}.`);
       }
 
-      if (typeof body.githubRepo === 'string') {
-        currentGithubRepo = body.githubRepo.trim();
-        envUpdates.GITHUB_REPO = currentGithubRepo;
+      if (typeof body.watchDir === 'string' && body.watchDir.trim()) {
+        const rawDir = body.watchDir.replace(/[\r\n\0]/g, '').trim();
+        const newDir = path.resolve(rawDir);
+        if (isDangerousWatchDir(newDir)) {
+          throw Object.assign(
+            new Error('Refusing to watch a drive root, system, or top-level home folder. Choose a dedicated subfolder.'),
+            { statusCode: 400 },
+          );
+        }
+        envUpdates.WATCH_DIR = newDir;
+        await watcher.changeWatchDir(newDir);
+        await ensureLaunchShortcutInWatchDir(newDir, logger);
       }
 
       if (rebuildTranscriber) {
@@ -211,17 +252,10 @@ async function main() {
       }
 
       if (typeof body.idleTimeoutMinutes === 'number' && Number.isFinite(body.idleTimeoutMinutes)) {
-        const mins = Math.max(0, Math.round(body.idleTimeoutMinutes));
+        const mins = Math.max(0, Math.min(1440, Math.round(body.idleTimeoutMinutes)));
         envUpdates.IDLE_TIMEOUT_MINUTES = String(mins);
         watcher.setIdleTimeoutMinutes(mins);
         logger.info(`Updated idle auto-shutdown to ${mins} minute(s).`);
-      }
-
-      if (typeof body.watchDir === 'string' && body.watchDir.trim()) {
-        const newDir = path.resolve(body.watchDir.trim());
-        envUpdates.WATCH_DIR = newDir;
-        await watcher.changeWatchDir(newDir);
-        await ensureLaunchShortcutInWatchDir(newDir, logger);
       }
 
       if (Object.keys(envUpdates).length > 0) {
