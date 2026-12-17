@@ -32,7 +32,7 @@ if (-not (Test-Path $envFile) -and (Test-Path $exampleFile)) {
     Copy-Item $exampleFile $envFile
 }
 
-$appVersion = "1.4.0"
+$appVersion = "1.4.1"
 if (Test-Path $pkgFile) {
     try {
         $pkgObj = Get-Content -Raw -Encoding UTF8 $pkgFile | ConvertFrom-Json

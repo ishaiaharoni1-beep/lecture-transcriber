@@ -504,6 +504,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     };
 
     const SESSION_TOKEN = '__LT_SESSION_TOKEN__';
+    const INITIAL_BOOT_ID = '__LT_BOOT_ID__';
     const authHeaders = (json = false) => {
       const h = { 'X-LT-Token': SESSION_TOKEN };
       if (json) h['Content-Type'] = 'application/json';
@@ -681,6 +682,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       try {
         const res = await fetch('/api/status', { cache: 'no-store' });
         const d = await res.json();
+        if (d.bootId && INITIAL_BOOT_ID && d.bootId !== INITIAL_BOOT_ID) {
+          window.location.reload();
+          return;
+        }
 
         document.getElementById('watchDir').textContent = tr.watchFolderPrefix + (d.watchDir || '');
 
@@ -898,6 +903,7 @@ export class DashboardServer {
     this.progress = progress;
     this.logger = logger;
     this.sessionToken = sessionToken || crypto.randomBytes(32).toString('hex');
+    this.bootId = crypto.randomBytes(8).toString('hex');
     this.sessionTokenFile = sessionTokenFile;
     this.onShutdown = onShutdown;
     this.getSettings = getSettings;
@@ -971,7 +977,7 @@ export class DashboardServer {
 
         if (reqPath === '/api/status' && req.method === 'GET') {
           this._verifyLocalRequest(req);
-          this._sendJson(res, 200, this.progress.getSnapshot());
+          this._sendJson(res, 200, { ...this.progress.getSnapshot(), bootId: this.bootId });
           return;
         }
 
@@ -1033,7 +1039,9 @@ export class DashboardServer {
 
         if ((reqPath === '/' || reqPath === '/index.html') && req.method === 'GET') {
           this._verifyLocalRequest(req);
-          const html = DASHBOARD_HTML.replace('__LT_SESSION_TOKEN__', this.sessionToken);
+          const html = DASHBOARD_HTML
+            .replace('__LT_SESSION_TOKEN__', this.sessionToken)
+            .replace('__LT_BOOT_ID__', this.bootId);
           res.writeHead(200, {
             ...BASE_SECURITY_HEADERS,
             'Content-Security-Policy': HTML_CSP,
