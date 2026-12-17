@@ -53,6 +53,19 @@ public static class TrayNativeHelper {
     [DllImport("user32.dll")]
     public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
 
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+    public static extern IntPtr SendMessageTimeout(
+        IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam,
+        uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+    public static void SetWindowIcons(IntPtr hWnd, IntPtr hBig, IntPtr hSmall) {
+        if (hWnd == IntPtr.Zero) return;
+        IntPtr res;
+        // WM_SETICON = 0x0080, ICON_BIG = 1, ICON_SMALL = 0, SMTO_ABORTIFHUNG = 0x0002
+        SendMessageTimeout(hWnd, 0x0080, (IntPtr)1, hBig, 0x0002, 500, out res);
+        SendMessageTimeout(hWnd, 0x0080, (IntPtr)0, hSmall, 0x0002, 500, out res);
+    }
+
     public static IntPtr FindDashboardWindow() {
         IntPtr found = IntPtr.Zero;
         EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
@@ -249,19 +262,28 @@ if (-not $createdNew) {
 
 $script:trayHIcon = [IntPtr]::Zero
 $script:lastTrayIconKey = ""
+$script:winBigHIcon = [IntPtr]::Zero
+$script:winSmallHIcon = [IntPtr]::Zero
+$script:lastWinIconKey = ""
 
-function New-TrayIcon([string]$state = "idle", [double]$percent = 0) {
-    $bmp = New-Object System.Drawing.Bitmap(32, 32)
+function New-ProgressIcon([int]$size = 32, [string]$state = "idle", [double]$percent = 0) {
+    $bmp = New-Object System.Drawing.Bitmap($size, $size)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $g.Clear([System.Drawing.Color]::Transparent)
 
+    $sc = [float]($size / 32.0)
     $isActive = ($state -eq "processing") -or ($state -eq "paused")
     if ($isActive) {
         $clamped = [math]::Max(2.0, [math]::Min(100.0, $percent))
+        $penW = [float](3.2 * $sc)
+        $pad = [float](2.2 * $sc)
+        $ringD = [float]($size - 2.0 * $pad)
+
         # Outer progress ring track
-        $trackPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(110, 161, 161, 170), 3.0)
-        $g.DrawEllipse($trackPen, 2, 2, 28, 28)
+        $trackPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(120, 161, 161, 170), $penW)
+        $g.DrawEllipse($trackPen, $pad, $pad, $ringD, $ringD)
         $trackPen.Dispose()
 
         # Active progress arc (green while transcribing, amber while paused)
@@ -270,32 +292,32 @@ function New-TrayIcon([string]$state = "idle", [double]$percent = 0) {
         } else {
             [System.Drawing.Color]::FromArgb(255, 34, 197, 94)
         }
-        $arcPen = New-Object System.Drawing.Pen($arcColor, 3.0)
+        $arcPen = New-Object System.Drawing.Pen($arcColor, $penW)
         $arcPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
         $arcPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
         $sweep = [float](360.0 * ($clamped / 100.0))
-        $g.DrawArc($arcPen, 2, 2, 28, 28, -90.0, $sweep)
+        $g.DrawArc($arcPen, $pad, $pad, $ringD, $ringD, -90.0, $sweep)
         $arcPen.Dispose()
 
         # Inner blue circle + 4 white waveform bars
         $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 56, 139, 253))
-        $g.FillEllipse($bgBrush, 5, 5, 22, 22)
+        $g.FillEllipse($bgBrush, [float](5.5 * $sc), [float](5.5 * $sc), [float](21.0 * $sc), [float](21.0 * $sc))
         $barBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
-        $g.FillRectangle($barBrush, 10, 14, 2, 4)
-        $g.FillRectangle($barBrush, 13, 10, 2, 12)
-        $g.FillRectangle($barBrush, 16, 12, 2, 8)
-        $g.FillRectangle($barBrush, 19, 14, 2, 4)
+        $g.FillRectangle($barBrush, [float](10.0 * $sc), [float](14.0 * $sc), [float](2.1 * $sc), [float](4.0 * $sc))
+        $g.FillRectangle($barBrush, [float](13.0 * $sc), [float](10.0 * $sc), [float](2.1 * $sc), [float](12.0 * $sc))
+        $g.FillRectangle($barBrush, [float](16.0 * $sc), [float](12.0 * $sc), [float](2.1 * $sc), [float](8.0 * $sc))
+        $g.FillRectangle($barBrush, [float](19.0 * $sc), [float](14.0 * $sc), [float](2.1 * $sc), [float](4.0 * $sc))
         $bgBrush.Dispose()
         $barBrush.Dispose()
     } else {
         $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 56, 139, 253))
-        $g.FillEllipse($bgBrush, 1, 1, 30, 30)
+        $g.FillEllipse($bgBrush, [float](1.0 * $sc), [float](1.0 * $sc), [float](30.0 * $sc), [float](30.0 * $sc))
 
         $barBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
-        $g.FillRectangle($barBrush, 8, 13, 3, 6)
-        $g.FillRectangle($barBrush, 13, 8, 3, 16)
-        $g.FillRectangle($barBrush, 18, 11, 3, 10)
-        $g.FillRectangle($barBrush, 23, 14, 3, 4)
+        $g.FillRectangle($barBrush, [float](8.0 * $sc), [float](13.0 * $sc), [float](3.0 * $sc), [float](6.0 * $sc))
+        $g.FillRectangle($barBrush, [float](13.0 * $sc), [float](8.0 * $sc), [float](3.0 * $sc), [float](16.0 * $sc))
+        $g.FillRectangle($barBrush, [float](18.0 * $sc), [float](11.0 * $sc), [float](3.0 * $sc), [float](10.0 * $sc))
+        $g.FillRectangle($barBrush, [float](23.0 * $sc), [float](14.0 * $sc), [float](3.0 * $sc), [float](4.0 * $sc))
         $bgBrush.Dispose()
         $barBrush.Dispose()
     }
@@ -314,7 +336,7 @@ function Set-TrayIconState([string]$state, [double]$percent) {
     if ($key -eq $script:lastTrayIconKey) { return }
     $script:lastTrayIconKey = $key
 
-    $res = New-TrayIcon $state $percent
+    $res = New-ProgressIcon 32 $state $percent
     $oldIcon = $notifyIcon.Icon
     $oldHandle = $script:trayHIcon
     $notifyIcon.Icon = $res.Icon
@@ -325,6 +347,38 @@ function Set-TrayIconState([string]$state, [double]$percent) {
     if ($oldHandle -ne [IntPtr]::Zero) {
         try { [TrayNativeHelper]::DestroyIcon($oldHandle) | Out-Null } catch {}
     }
+}
+
+function Set-DashboardWindowIconState([string]$state, [double]$percent) {
+    try {
+        $hWnd = [TrayNativeHelper]::FindDashboardWindow()
+        if ($hWnd -eq [IntPtr]::Zero) {
+            $script:lastWinIconKey = ""
+            return
+        }
+        $isActive = ($state -eq "processing") -or ($state -eq "paused")
+        $bucket = if ($isActive) { [int]([math]::Round($percent / 2.0) * 2) } else { -1 }
+        $key = "$($hWnd.ToInt64()):$(if ($isActive) { $state } else { 'idle' }):$bucket"
+        if ($key -eq $script:lastWinIconKey) { return }
+        $script:lastWinIconKey = $key
+
+        $bigRes = New-ProgressIcon 64 $state $percent
+        $smallRes = New-ProgressIcon 32 $state $percent
+        [TrayNativeHelper]::SetWindowIcons($hWnd, $bigRes.Handle, $smallRes.Handle)
+
+        $oldBig = $script:winBigHIcon
+        $oldSmall = $script:winSmallHIcon
+        $script:winBigHIcon = $bigRes.Handle
+        $script:winSmallHIcon = $smallRes.Handle
+        try { $bigRes.Icon.Dispose() } catch {}
+        try { $smallRes.Icon.Dispose() } catch {}
+        if ($oldBig -ne [IntPtr]::Zero) {
+            try { [TrayNativeHelper]::DestroyIcon($oldBig) | Out-Null } catch {}
+        }
+        if ($oldSmall -ne [IntPtr]::Zero) {
+            try { [TrayNativeHelper]::DestroyIcon($oldSmall) | Out-Null } catch {}
+        }
+    } catch {}
 }
 
 function Resolve-NodeExe {
@@ -493,6 +547,7 @@ $timer.Add_Tick({
         if ($s.watchDir) { $watchDir = $s.watchDir }
         $pctVal = if ($null -ne $s.percent) { [double]$s.percent } else { 0.0 }
         Set-TrayIconState ([string]$s.state) $pctVal
+        Set-DashboardWindowIconState ([string]$s.state) $pctVal
 
         if ($s.state -eq "processing") {
             $pct = [math]::Round($pctVal)
@@ -510,6 +565,7 @@ $timer.Add_Tick({
         $notifyIcon.Text = $tip
     } catch {
         Set-TrayIconState "idle" 0
+        Set-DashboardWindowIconState "idle" 0
         $notifyIcon.Text = $ui.Connecting
     }
 })
@@ -518,6 +574,12 @@ $timer.Start()
 [System.Windows.Forms.Application]::Run()
 if ($script:trayHIcon -ne [IntPtr]::Zero) {
     try { [TrayNativeHelper]::DestroyIcon($script:trayHIcon) | Out-Null } catch {}
+}
+if ($script:winBigHIcon -ne [IntPtr]::Zero) {
+    try { [TrayNativeHelper]::DestroyIcon($script:winBigHIcon) | Out-Null } catch {}
+}
+if ($script:winSmallHIcon -ne [IntPtr]::Zero) {
+    try { [TrayNativeHelper]::DestroyIcon($script:winSmallHIcon) | Out-Null } catch {}
 }
 $mutex.ReleaseMutex()
 $mutex.Dispose()

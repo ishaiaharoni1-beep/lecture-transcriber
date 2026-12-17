@@ -1430,10 +1430,19 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       if (key === lastIconKey) return;
       lastIconKey = key;
 
-      const link = document.getElementById('appFavicon');
-      if (!link) return;
+      const oldLink = document.getElementById('appFavicon');
+      if (!oldLink) return;
+      const setFaviconHref = (href) => {
+        const next = document.createElement('link');
+        next.id = 'appFavicon';
+        next.rel = 'icon';
+        next.type = 'image/png';
+        next.sizes = '128x128';
+        next.href = href;
+        oldLink.replaceWith(next);
+      };
       if (!isActive) {
-        link.href = '/icon.png';
+        setFaviconHref('/icon.png');
         return;
       }
 
@@ -1497,7 +1506,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           ctx.fill();
         }
 
-        link.href = canvas.toDataURL('image/png');
+        setFaviconHref(canvas.toDataURL('image/png'));
       } catch {}
     }
 
