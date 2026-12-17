@@ -8,8 +8,8 @@ Add-Type -AssemblyName System.Drawing
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $scriptDir
 
-# Auto-detect OS UI language (Hebrew vs English)
-$isHebrew = [System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'he'
+# Auto-detect OS UI language or regional locale (Hebrew vs English)
+$isHebrew = ([System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'he') -or ([System.Globalization.CultureInfo]::CurrentCulture.TwoLetterISOLanguageName -eq 'he')
 $ui = if ($isHebrew) {
     @{
         Starting   = "תמלול הרצאות: מופעל..."
