@@ -1,0 +1,167 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
+const PRESERVED_TOP_LEVEL = new Set([
+  '.env',
+  'usage_stats.json',
+  'watcher.log',
+  'tray.log',
+  'node_modules',
+  'inbox',
+  '.git',
+]);
+
+function buildGithubHeaders(token) {
+  const headers = {
+    'User-Agent': 'lecture-transcriber-updater',
+    Accept: 'application/vnd.github+json',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+export function readLocalVersion(appDir) {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8'));
+    const commitFile = path.join(appDir, '.installed_commit');
+    const commit = fs.existsSync(commitFile) ? fs.readFileSync(commitFile, 'utf8').trim() : null;
+    return { version: pkg.version || '1.0.0', commit };
+  } catch {
+    return { version: '1.0.0', commit: null };
+  }
+}
+
+export async function checkForUpdates({ appDir, githubRepo, githubToken = '' }) {
+  if (!githubRepo) {
+    return { configured: false, message: 'לא הוגדר מאגר GitHub ב-GITHUB_REPO.' };
+  }
+
+  const local = readLocalVersion(appDir);
+  const res = await fetch(`https://api.github.com/repos/${githubRepo}/commits/main`, {
+    headers: buildGithubHeaders(githubToken),
+  });
+
+  if (!res.ok) {
+    const hint = res.status === 404
+      ? 'המאגר לא נמצא או שהוא פרטי (אם המאגר פרטי, נדרש GITHUB_TOKEN).'
+      : `שגיאת GitHub HTTP ${res.status}`;
+    throw new Error(hint);
+  }
+
+  const data = await res.json();
+  const remoteCommit = data.sha || '';
+  const commitMessage = data.commit?.message?.split('\n')[0] || '';
+  const commitDate = data.commit?.committer?.date || '';
+  const hasUpdate = Boolean(remoteCommit && remoteCommit !== local.commit);
+
+  return {
+    configured: true,
+    repo: githubRepo,
+    localVersion: local.version,
+    localCommit: local.commit ? local.commit.slice(0, 7) : 'לא ידוע',
+    remoteCommit: remoteCommit.slice(0, 7),
+    remoteCommitFull: remoteCommit,
+    commitMessage,
+    commitDate,
+    hasUpdate,
+  };
+}
+
+function copyTreePreservingUserFiles(srcDir, dstDir, isRoot = true) {
+  const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (isRoot && PRESERVED_TOP_LEVEL.has(entry.name)) {
+      continue;
+    }
+    const srcPath = path.join(srcDir, entry.name);
+    const dstPath = path.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      fs.mkdirSync(dstPath, { recursive: true });
+      copyTreePreservingUserFiles(srcPath, dstPath, false);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(srcPath, dstPath);
+    }
+  }
+}
+
+export async function applyUpdate({ appDir, githubRepo, githubToken = '', logger = null }) {
+  const check = await checkForUpdates({ appDir, githubRepo, githubToken });
+  if (!check.configured) {
+    throw new Error(check.message);
+  }
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lecture-transcriber-update-'));
+  const zipPath = path.join(tempDir, 'update.zip');
+  const extractDir = path.join(tempDir, 'extracted');
+
+  try {
+    logger?.info(`Downloading latest version from GitHub (${githubRepo})...`);
+    const res = await fetch(`https://api.github.com/repos/${githubRepo}/zipball/main`, {
+      headers: buildGithubHeaders(githubToken),
+      redirect: 'follow',
+    });
+
+    if (!res.ok) {
+      throw new Error(`Failed to download update archive (HTTP ${res.status}).`);
+    }
+
+    const arrayBuf = await res.arrayBuffer();
+    fs.writeFileSync(zipPath, Buffer.from(arrayBuf));
+    fs.mkdirSync(extractDir, { recursive: true });
+
+    if (process.platform === 'win32') {
+      await execFileAsync('powershell.exe', [
+        '-NoProfile',
+        '-Command',
+        `Expand-Archive -Path '${zipPath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`,
+      ]);
+    } else {
+      await execFileAsync('unzip', ['-qo', zipPath, '-d', extractDir]);
+    }
+
+    const topEntries = fs.readdirSync(extractDir, { withFileTypes: true }).filter((d) => d.isDirectory());
+    if (topEntries.length === 0) {
+      throw new Error('Downloaded archive was empty.');
+    }
+    const repoRoot = path.join(extractDir, topEntries[0].name);
+
+    const oldPkg = fs.existsSync(path.join(appDir, 'package.json'))
+      ? fs.readFileSync(path.join(appDir, 'package.json'), 'utf8')
+      : '';
+    const newPkg = fs.existsSync(path.join(repoRoot, 'package.json'))
+      ? fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')
+      : '';
+
+    copyTreePreservingUserFiles(repoRoot, appDir, true);
+    fs.writeFileSync(path.join(appDir, '.installed_commit'), check.remoteCommitFull, 'utf8');
+
+    let ranNpmInstall = false;
+    if (newPkg && newPkg !== oldPkg) {
+      logger?.info('package.json changed — running npm install...');
+      const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+      await execFileAsync(npmCmd, ['install'], { cwd: appDir });
+      ranNpmInstall = true;
+    }
+
+    logger?.info(`Updated cleanly to commit ${check.remoteCommit} (preserved .env and usage_stats.json).`);
+    return {
+      updated: true,
+      commit: check.remoteCommit,
+      commitMessage: check.commitMessage,
+      ranNpmInstall,
+    };
+  } finally {
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {
+      // Ignore cleanup failure
+    }
+  }
+}

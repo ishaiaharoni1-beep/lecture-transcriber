@@ -1,0 +1,542 @@
+import { GoogleGenAI, createPartFromUri, createUserContent } from '@google/genai';
+
+export function formatTimestamp(totalSeconds) {
+  const sec = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const mm = String(m).padStart(2, '0');
+  const ss = String(s).padStart(2, '0');
+  if (h > 0) {
+    return `${String(h).padStart(2, '0')}:${mm}:${ss}`;
+  }
+  return `${mm}:${ss}`;
+}
+
+function parseOffsetSeconds(offsetStr) {
+  if (typeof offsetStr === 'number') return offsetStr;
+  if (typeof offsetStr !== 'string') return 0;
+  const parsed = Number.parseFloat(offsetStr.replace(/s$/i, ''));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function formatSpeakerName(rawSpeaker, speakerIndexMap) {
+  const key = String(rawSpeaker || '1').trim();
+  if (!speakerIndexMap.has(key)) {
+    speakerIndexMap.set(key, speakerIndexMap.size + 1);
+  }
+  return `דובר ${speakerIndexMap.get(key)}`;
+}
+
+/**
+ * Formats an Interactions API response with word/speech speaker annotations
+ * into clean Markdown speaker turns using UTF-8 byte-offset slicing.
+ */
+export function formatDiarizedInteraction(interaction, chunkStartSec = 0) {
+  if (!interaction || !Array.isArray(interaction.outputs)) {
+    return extractInteractionText(interaction);
+  }
+
+  const speakerMap = new Map();
+  const turns = [];
+
+  for (const out of interaction.outputs) {
+    if (!out || typeof out.text !== 'string' || !out.text.trim()) continue;
+    const annotations = Array.isArray(out.annotations)
+      ? out.annotations.filter((a) => a && a.speaker && typeof a.start_index === 'number' && typeof a.end_index === 'number')
+      : [];
+
+    if (annotations.length === 0) {
+      turns.push({ speaker: null, startSec: chunkStartSec, text: out.text.trim() });
+      continue;
+    }
+
+    annotations.sort((a, b) => a.start_index - b.start_index);
+    const textBuf = Buffer.from(out.text, 'utf8');
+
+    for (const ann of annotations) {
+      const slice = textBuf.subarray(ann.start_index, ann.end_index).toString('utf8').trim();
+      if (!slice) continue;
+      const speakerLabel = formatSpeakerName(ann.speaker, speakerMap);
+      const wordSec = chunkStartSec + parseOffsetSeconds(ann.start_offset);
+
+      const lastTurn = turns[turns.length - 1];
+      if (lastTurn && lastTurn.speaker === speakerLabel) {
+        lastTurn.text += (lastTurn.text.endsWith('-') ? '' : ' ') + slice;
+      } else {
+        turns.push({ speaker: speakerLabel, startSec: wordSec, text: slice });
+      }
+    }
+  }
+
+  if (turns.length === 0) {
+    return extractInteractionText(interaction);
+  }
+
+  return turns
+    .map((t) => {
+      if (!t.speaker) return t.text;
+      const ts = formatTimestamp(t.startSec);
+      return `**[${ts}] ${t.speaker}:**\n${t.text}`;
+    })
+    .join('\n\n')
+    .trim();
+}
+
+export function createEmptyUsage() {
+  return {
+    transcribeInputTokens: 0,
+    transcribeOutputTokens: 0,
+    summaryInputTokens: 0,
+    summaryOutputTokens: 0,
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+    totalTokens: 0,
+    apiRequests: 0,
+    estimatedCostUsd: 0,
+  };
+}
+
+export function computeEstimatedCostUsd(usage) {
+  const transcribeCost =
+    (usage.transcribeInputTokens / 1_000_000) * 1.25 +
+    (usage.transcribeOutputTokens / 1_000_000) * 7.5;
+  const summaryCost =
+    (usage.summaryInputTokens / 1_000_000) * 0.15 +
+    (usage.summaryOutputTokens / 1_000_000) * 0.6;
+  return Number((transcribeCost + summaryCost).toFixed(4));
+}
+
+export function addUsage(target, delta) {
+  target.transcribeInputTokens += delta.transcribeInputTokens || 0;
+  target.transcribeOutputTokens += delta.transcribeOutputTokens || 0;
+  target.summaryInputTokens += delta.summaryInputTokens || 0;
+  target.summaryOutputTokens += delta.summaryOutputTokens || 0;
+  target.totalInputTokens = target.transcribeInputTokens + target.summaryInputTokens;
+  target.totalOutputTokens = target.transcribeOutputTokens + target.summaryOutputTokens;
+  target.totalTokens = target.totalInputTokens + target.totalOutputTokens;
+  target.apiRequests += delta.apiRequests || 0;
+  target.estimatedCostUsd = computeEstimatedCostUsd(target);
+  return target;
+}
+
+async function withRetry(fn, { retries = 5, baseDelayMs = 4000, maxDelayMs = 30000, logger = null, label = 'operation' } = {}) {
+  let lastError;
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      if (attempt < retries) {
+        const delay = Math.min(maxDelayMs, baseDelayMs * Math.pow(2, attempt - 1));
+        logger?.warn(`${label} failed (attempt ${attempt}/${retries}): ${err.message}. Retrying in ${delay}ms...`);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+  }
+  throw lastError;
+}
+
+function extractInteractionText(interaction) {
+  if (!interaction) return '';
+  if (typeof interaction.output_text === 'string' && interaction.output_text.trim()) {
+    return interaction.output_text.trim();
+  }
+  if (Array.isArray(interaction.outputs)) {
+    return interaction.outputs
+      .filter((out) => out && typeof out.text === 'string')
+      .map((out) => out.text.trim())
+      .filter(Boolean)
+      .join('\n\n')
+      .trim();
+  }
+  return '';
+}
+
+function extractInteractionUsage(interaction) {
+  const u = interaction?.usage;
+  if (!u) return { inputTokens: 0, outputTokens: 0 };
+  const inputTokens = Number(u.total_input_tokens ?? u.initial_input_tokens ?? 0) || 0;
+  const outputTokens = Number(u.total_output_tokens ?? 0) || 0;
+  return { inputTokens, outputTokens };
+}
+
+function extractGenerateContentUsage(response) {
+  const u = response?.usageMetadata;
+  if (!u) return { inputTokens: 0, outputTokens: 0 };
+  const inputTokens = Number(u.promptTokenCount ?? 0) || 0;
+  const outputTokens = Number(u.candidatesTokenCount ?? 0) || 0;
+  return { inputTokens, outputTokens };
+}
+
+export class GeminiTranscriber {
+  constructor({
+    apiKey,
+    transcribeModel = 'gemini-transcribe-1',
+    summaryModel = 'gemini-3.5-flash-lite',
+    transcribeMode = 'smart',
+    languageCodes = ['he-IL', 'en-US'],
+    customVocabulary = [],
+    logger = null,
+    client = null,
+  }) {
+    if (!client && !apiKey) {
+      throw new Error('GEMINI_API_KEY is missing. Please set it in your .env file.');
+    }
+    this.transcribeModel = transcribeModel;
+    this.summaryModel = summaryModel;
+    this.transcribeMode = ['smart', 'diarize_verbatim', 'diarize_smart'].includes(transcribeMode)
+      ? transcribeMode
+      : (transcribeMode === 'verbatim' ? 'diarize_verbatim' : 'smart');
+    this.languageCodes = Array.isArray(languageCodes) ? languageCodes : [];
+    this.customVocabulary = Array.isArray(customVocabulary) ? customVocabulary : [];
+    this.logger = logger;
+    this.ai = client || new GoogleGenAI({ apiKey, apiVersion: 'v1beta' });
+  }
+
+  _usesDedicatedTranscribeModel() {
+    return this.transcribeModel.toLowerCase().includes('transcribe');
+  }
+
+  _wantsDiarization() {
+    return this.transcribeMode === 'diarize_verbatim' || this.transcribeMode === 'diarize_smart';
+  }
+
+  async _waitForFileActive(fileName) {
+    let file = await this.ai.files.get({ name: fileName });
+    let attempts = 0;
+    while (file.state === 'PROCESSING' && attempts < 60) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      file = await this.ai.files.get({ name: fileName });
+      attempts++;
+    }
+    if (file.state === 'FAILED') {
+      throw new Error(`Gemini file processing failed for ${fileName}`);
+    }
+    return file;
+  }
+
+  async _transcribeWithTranscribe1(readyFile, chunk) {
+    const useDiarization = this._wantsDiarization();
+    const transcriptionConfig = {
+      mode: useDiarization
+        ? { type: 'verbatim', diarization_mode: 'speaker', timestamp_granularities: ['word'] }
+        : { type: 'smart' },
+    };
+
+    if (this.languageCodes.length > 0) {
+      transcriptionConfig.language_codes = this.languageCodes;
+    }
+    if (this.customVocabulary.length > 0) {
+      transcriptionConfig.custom_vocabulary = this.customVocabulary.slice(0, 1000);
+    }
+
+    const interaction = await withRetry(
+      () => this.ai.interactions.create({
+        model: this.transcribeModel,
+        input: [
+          {
+            type: 'audio',
+            uri: readyFile.uri,
+            mime_type: readyFile.mimeType || chunk.mimeType,
+          },
+        ],
+        generation_config: {
+          transcription_config: transcriptionConfig,
+        },
+      }),
+      { logger: this.logger, label: `Transcribe chunk ${chunk.index} (${this.transcribeModel})` },
+    );
+
+    const { inputTokens, outputTokens } = extractInteractionUsage(interaction);
+    const text = useDiarization
+      ? formatDiarizedInteraction(interaction, chunk.startSec || 0)
+      : extractInteractionText(interaction);
+
+    return { text, inputTokens, outputTokens };
+  }
+
+  async _transcribeWithGeneralModel(readyFile, chunk, totalChunks) {
+    const startLabel = formatTimestamp(chunk.startSec);
+    const endLabel = formatTimestamp(chunk.endSec);
+    const diarizationHint = this._wantsDiarization()
+      ? `4. הפרד בין הדוברים השונים בצורה ברורה (**[זמן] מרצה:** / **[זמן] סטודנט:** או **דובר 1 / דובר 2**).`
+      : `4. פסק את הטקסט בצורה קריאה ומסודרת לפסקאות.`;
+
+    const prompt = [
+      `אתה מתמלל מקצועי של הרצאות אקדמיות בעברית.`,
+      `זהו מקטע ${chunk.index} מתוך ${totalChunks} של ההרצאה, המתחיל בזמן ${startLabel} ומסתיים סביב ${endLabel}.`,
+      `הנחיות לתמלול:`,
+      `1. תמלל את כל הדברים שנאמרים בהקלטה במלואם ובדיוק גבוה בעברית.`,
+      `2. שמור על מונחים מקצועיים באנגלית, שמות משפטים ונוסחאות מתמטיות בצורה ברורה ומדויקת.`,
+      `3. הוסף חותמות זמן מדויקות בתחילת כל פסקה או מעבר נושא בפורמט [${startLabel}].`,
+      diarizationHint,
+      `5. אל תוסיף הקדמה או דברי סיום משלך — החזר אך ורק את התמלול של המקטע.`,
+    ].join('\n');
+
+    const response = await withRetry(
+      () => this.ai.models.generateContent({
+        model: this.transcribeModel,
+        contents: createUserContent([
+          createPartFromUri(readyFile.uri, readyFile.mimeType || chunk.mimeType),
+          prompt,
+        ]),
+      }),
+      { logger: this.logger, label: `Transcribe chunk ${chunk.index} (${this.transcribeModel})` },
+    );
+
+    const { inputTokens, outputTokens } = extractGenerateContentUsage(response);
+    return {
+      text: (response.text || '').trim(),
+      inputTokens,
+      outputTokens,
+    };
+  }
+
+  async transcribeChunk(chunk, totalChunks) {
+    const startLabel = formatTimestamp(chunk.startSec);
+    const endLabel = formatTimestamp(chunk.endSec);
+
+    this.logger?.info(`Uploading chunk ${chunk.index}/${totalChunks} (${startLabel}–${endLabel}) for ${this.transcribeModel} (${this.transcribeMode})...`);
+
+    const uploaded = await withRetry(
+      () => this.ai.files.upload({
+        file: chunk.path,
+        config: { mimeType: chunk.mimeType },
+      }),
+      { logger: this.logger, label: `Upload chunk ${chunk.index}` },
+    );
+
+    try {
+      const readyFile = uploaded.state === 'PROCESSING'
+        ? await this._waitForFileActive(uploaded.name)
+        : uploaded;
+
+      return this._usesDedicatedTranscribeModel()
+        ? await this._transcribeWithTranscribe1(readyFile, chunk)
+        : await this._transcribeWithGeneralModel(readyFile, chunk, totalChunks);
+    } finally {
+      try {
+        await this.ai.files.delete({ name: uploaded.name });
+      } catch (cleanupErr) {
+        this.logger?.warn(`Failed to delete remote file ${uploaded.name}: ${cleanupErr.message}`);
+      }
+    }
+  }
+
+  async _generateWithSummaryFallback(prompt, label) {
+    const candidateModels = [...new Set([
+      this.summaryModel,
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-3.1-flash-lite',
+    ].filter(Boolean))];
+
+    let lastErr = null;
+    for (const modelName of candidateModels) {
+      this.logger?.info(`${label} using ${modelName}...`);
+      try {
+        const response = await withRetry(
+          () => this.ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+          }),
+          { retries: 3, baseDelayMs: 3000, logger: this.logger, label: `${label} (${modelName})` },
+        );
+
+        const { inputTokens, outputTokens } = extractGenerateContentUsage(response);
+        const text = (response.text || '').trim();
+        if (text) {
+          return { text, inputTokens, outputTokens };
+        }
+      } catch (err) {
+        lastErr = err;
+        this.logger?.warn(`Model ${modelName} unavailable (${err.message}); trying fallback model if available...`);
+      }
+    }
+    throw lastErr || new Error(`${label} failed on all candidate models.`);
+  }
+
+  async polishDiarizedChunk(rawDiarizedText, chunkIndex) {
+    const prompt = [
+      `להלן תמלול גולמי עם חלוקה לדוברים ממקטע ${chunkIndex} של הרצאה אקדמית.`,
+      `בצע ניקוי קל בלבד (שמור על כל התוכן במלואו, אל תקצר ואל תשמיט מידע!):`,
+      `1. הסר מילות מילוי וגמגומים ("אממ", "אה", חזרות מיותרות).`,
+      `2. תקן פיסוק וקריאות.`,
+      `3. שמור על החלוקה לדוברים וחותמות הזמן, ואם ברור מההקשר מי המרצה הראשי ומי שואל שאלות – תוכל לסמן **מרצה** / **סטודנט** (או להשאיר **דובר 1 / דובר 2**).`,
+      `4. החזר אך ורק את הטקסט הנקי ללא הקדמה.`,
+      ``,
+      rawDiarizedText,
+    ].join('\n');
+
+    try {
+      return await this._generateWithSummaryFallback(prompt, `Polishing diarized chunk ${chunkIndex}`);
+    } catch (err) {
+      this.logger?.warn(`Could not polish chunk ${chunkIndex} (${err.message}); keeping raw diarized text.`);
+      return { text: rawDiarizedText, inputTokens: 0, outputTokens: 0 };
+    }
+  }
+
+  async summarizeTranscript(lectureTitle, fullTranscript) {
+    const prompt = [
+      `להלן תמלול מלא של ההרצאה "${lectureTitle}".`,
+      `כתוב סיכום אקדמי מסודר, ברור ומקיף בעברית בפורמט Markdown (ללא כותרת H1 ראשית, התחל ישירות מכותרות ##):`,
+      ``,
+      `## תקציר ההרצאה`,
+      `(פסקה קצרה המסכמת את מטרת ההרצאה והנושאים המרכזיים)`,
+      ``,
+      `## נושאים מרכזיים ונקודות מפתח`,
+      `(חלוקה לתתי-כותרות ### לפי סדר הנושאים בהרצאה, עם נקודות תמציתיות וברורות)`,
+      ``,
+      `## מושגים, הגדרות ומשפטים חשובים`,
+      `(רשימת מונחים, נוסחאות או משפטים מרכזיים שהוזכרו בהרצאה, אם יש)`,
+      ``,
+      `אל תמציא מידע שלא הופיע בתמלול.`,
+      ``,
+      `---`,
+      `תמלול ההרצאה:`,
+      fullTranscript,
+    ].join('\n');
+
+    try {
+      return await this._generateWithSummaryFallback(prompt, `Generating structured summary for "${lectureTitle}"`);
+    } catch (err) {
+      this.logger?.warn(`All summary models failed (${err.message}). Preserving full transcript without summary.`);
+      return {
+        text: `## תקציר ההרצאה\n\n> ⚠️ שרתי הסיכום היו בעומס זמני בעת העיבוד, ולכן נשמר התמלול המלא בלבד כדי לא לאבד את העבודה.`,
+        inputTokens: 0,
+        outputTokens: 0,
+      };
+    }
+  }
+
+  async transcribeAndSummarize({ lectureTitle, sourceFileName, chunks, totalDurationSec, onProgress = null }) {
+    const transcriptParts = [];
+    const total = chunks.length;
+    const usage = createEmptyUsage();
+
+    for (let i = 0; i < total; i++) {
+      const chunk = chunks[i];
+      const range = `${formatTimestamp(chunk.startSec)}–${formatTimestamp(chunk.endSec)}`;
+      const startPercent = 15 + Math.round((i / total) * 67);
+      onProgress?.({
+        percent: startPercent,
+        stage: `מתמלל מקטע ${chunk.index} מתוך ${total}`,
+        detail: range,
+        usage: { ...usage },
+      });
+
+      const result = await this.transcribeChunk(chunk, total);
+      addUsage(usage, {
+        transcribeInputTokens: result.inputTokens,
+        transcribeOutputTokens: result.outputTokens,
+        apiRequests: 1,
+      });
+
+      let finalChunkText = result.text;
+      if (finalChunkText && this.transcribeMode === 'diarize_smart') {
+        onProgress?.({
+          percent: Math.min(82, startPercent + Math.round(33 / total)),
+          stage: `מנקה ומסדר דוברים למקטע ${chunk.index} מתוך ${total}`,
+          detail: range,
+          usage: { ...usage },
+        });
+        const polished = await this.polishDiarizedChunk(finalChunkText, chunk.index);
+        finalChunkText = polished.text;
+        addUsage(usage, {
+          summaryInputTokens: polished.inputTokens,
+          summaryOutputTokens: polished.outputTokens,
+          apiRequests: polished.inputTokens > 0 ? 1 : 0,
+        });
+      }
+
+      if (finalChunkText) {
+        transcriptParts.push({ chunk, text: finalChunkText });
+      } else {
+        this.logger?.info(`Chunk ${chunk.index}/${total} (${range}) contained no speech (silence).`);
+      }
+
+      const donePercent = 15 + Math.round(((i + 1) / total) * 67);
+      onProgress?.({
+        percent: donePercent,
+        stage: `הושלם מקטע ${chunk.index} מתוך ${total}`,
+        detail: range,
+        usage: { ...usage },
+      });
+    }
+
+    if (transcriptParts.length === 0) {
+      throw new Error(`No speech was detected in "${sourceFileName}".`);
+    }
+
+    const combinedTranscript = transcriptParts
+      .map(({ chunk, text }) => {
+        const range = `${formatTimestamp(chunk.startSec)} – ${formatTimestamp(chunk.endSec)}`;
+        return total > 1
+          ? `### חלק ${chunk.index} (${range})\n\n${text}`
+          : text;
+      })
+      .join('\n\n---\n\n');
+
+    onProgress?.({
+      percent: 85,
+      stage: 'יוצר סיכום מסודר (כותרות ונקודות מפתח)...',
+      usage: { ...usage },
+    });
+
+    const summaryResult = await this.summarizeTranscript(lectureTitle, combinedTranscript);
+    addUsage(usage, {
+      summaryInputTokens: summaryResult.inputTokens,
+      summaryOutputTokens: summaryResult.outputTokens,
+      apiRequests: 1,
+    });
+
+    onProgress?.({
+      percent: 95,
+      stage: 'שומר קובץ Markdown...',
+      usage: { ...usage },
+    });
+
+    const markdown = buildLectureMarkdown({
+      lectureTitle,
+      sourceFileName,
+      durationSec: totalDurationSec,
+      summary: summaryResult.text,
+      fullTranscript: combinedTranscript,
+      usage,
+    });
+
+    return { markdown, usage };
+  }
+}
+
+export function buildLectureMarkdown({
+  lectureTitle,
+  sourceFileName,
+  durationSec,
+  summary,
+  fullTranscript,
+  usage = null,
+  processedAt = new Date(),
+}) {
+  const dateStr = processedAt.toISOString().split('T')[0];
+  const durationLabel = formatTimestamp(durationSec || 0);
+  const tokenNote = usage && usage.totalTokens > 0
+    ? ` | **טוקנים:** ${usage.totalTokens.toLocaleString('en-US')} (קלט: ${usage.totalInputTokens.toLocaleString('en-US')}, פלט: ${usage.totalOutputTokens.toLocaleString('en-US')})`
+    : '';
+
+  return [
+    `# ${lectureTitle}`,
+    ``,
+    `> **קובץ מקור:** \`${sourceFileName}\` | **משך:** ${durationLabel} | **תאריך תמלול:** ${dateStr}${tokenNote}`,
+    ``,
+    summary.trim(),
+    ``,
+    `---`,
+    ``,
+    `## תמלול מלא`,
+    ``,
+    fullTranscript.trim(),
+    ``,
+  ].join('\n');
+}

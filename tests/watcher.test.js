@@ -1,0 +1,225 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { isSupportedMediaFile, isSupportedVideoFile, updateEnvFile } from '../src/config.js';
+import { extractAudioChunks } from '../src/mp4AacExtractor.js';
+import { processVideoFile, LectureWatcher, getOutputMarkdownPath } from '../src/watcher.js';
+
+test('isSupportedMediaFile accepts video AND audio files and ignores temp/other files', () => {
+  assert.equal(isSupportedVideoFile('שיעור 1.mp4'), true);
+  assert.equal(isSupportedMediaFile('lecture.MKV'), true);
+  assert.equal(isSupportedMediaFile('recording.mov'), true);
+  assert.equal(isSupportedMediaFile('הקלטה.mp3'), true);
+  assert.equal(isSupportedMediaFile('הקלטה.wav'), true);
+  assert.equal(isSupportedMediaFile('הקלטה.m4a'), true);
+  assert.equal(isSupportedMediaFile('הקלטה.ogg'), true);
+  assert.equal(isSupportedMediaFile('הקלטה.aac'), true);
+  assert.equal(isSupportedMediaFile('video.mp4.part'), false);
+  assert.equal(isSupportedMediaFile('video.crdownload'), false);
+  assert.equal(isSupportedMediaFile('שיעור 1 - תמלול.md'), false);
+  assert.equal(isSupportedMediaFile('~$temp.mp4'), false);
+});
+
+test('extractAudioChunks passes small audio files (.mp3) directly without ffmpeg', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'audio-direct-'));
+  try {
+    const mp3Path = path.join(tempDir, 'הרצאה.mp3');
+    const outDir = path.join(tempDir, 'out');
+    fs.writeFileSync(mp3Path, Buffer.alloc(4096, 0xab));
+
+    const res = await extractAudioChunks(mp3Path, outDir, 10);
+    assert.equal(res.method, 'direct-audio');
+    assert.equal(res.chunks.length, 1);
+    assert.equal(res.chunks[0].mimeType, 'audio/mpeg');
+    assert.equal(fs.existsSync(res.chunks[0].path), true);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('LectureWatcher triggers onIdleShutdown when no files arrive within idleTimeoutMs', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'watcher-idle-'));
+  let idleReason = null;
+
+  const watcher = new LectureWatcher({
+    watchDir: tempDir,
+    idleTimeoutMinutes: 1,
+    idleTimeoutMs: 120,
+    enableNotifications: false,
+    onIdleShutdown: (reason) => {
+      idleReason = reason;
+    },
+    transcriber: { async transcribeAndSummarize() { return { markdown: '', usage: null }; } },
+  });
+
+  try {
+    await watcher.start();
+    const deadline = Date.now() + 1500;
+    while (Date.now() < deadline && !idleReason) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    assert.equal(idleReason, 'IDLE_TIMEOUT');
+  } finally {
+    await watcher.stop();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('updateEnvFile updates existing keys and preserves comments', () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'env-update-'));
+  try {
+    const envPath = path.join(tempDir, '.env');
+    fs.writeFileSync(envPath, '# Header\nGEMINI_API_KEY=old_key\nWATCH_DIR=./old\n', 'utf8');
+    updateEnvFile(envPath, { GEMINI_API_KEY: '', WATCH_DIR: 'C:\\NewFolder', IDLE_TIMEOUT_MINUTES: '45' });
+    const text = fs.readFileSync(envPath, 'utf8');
+    assert.ok(text.includes('# Header'));
+    assert.ok(text.includes('GEMINI_API_KEY=\n'));
+    assert.ok(text.includes('WATCH_DIR=C:\\NewFolder'));
+    assert.ok(text.includes('IDLE_TIMEOUT_MINUTES=45'));
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('processVideoFile writes .md atomically and moves video to trash on success', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'watcher-ok-'));
+  try {
+    const videoPath = path.join(tempDir, 'שיעור 2.mp4');
+    fs.writeFileSync(videoPath, Buffer.alloc(1024, 1));
+
+    const trashed = [];
+    const mockTranscriber = {
+      async transcribeAndSummarize({ lectureTitle }) {
+        return `# ${lectureTitle}\n\n## תקציר ההרצאה\nתקציר מפורט של ההרצאה.\n\n---\n\n## תמלול מלא\n[00:00] זהו תמלול מלא של ההרצאה המוקלטת.`;
+      },
+    };
+    const mockExtract = async (_v, outDir) => {
+      const chunkPath = path.join(outDir, 'chunk_01.aac');
+      fs.writeFileSync(chunkPath, Buffer.alloc(32, 0xff));
+      return {
+        chunks: [{ index: 1, path: chunkPath, startSec: 0, endSec: 60, mimeType: 'audio/aac' }],
+        totalDurationSec: 60,
+        method: 'mock',
+      };
+    };
+
+    const res = await processVideoFile(videoPath, {
+      transcriber: mockTranscriber,
+      stabilitySeconds: 0.05,
+      pollIntervalMs: 20,
+      extractAudio: mockExtract,
+      moveToTrash: async (p) => {
+        trashed.push(p);
+        fs.unlinkSync(p);
+      },
+    });
+
+    assert.equal(res.status, 'completed');
+    const expectedMd = getOutputMarkdownPath(videoPath);
+    assert.equal(path.basename(expectedMd), 'שיעור 2 - תמלול.md');
+    assert.equal(fs.existsSync(expectedMd), true);
+    assert.equal(fs.existsSync(`${expectedMd}.tmp`), false);
+    assert.deepEqual(trashed, [videoPath]);
+    assert.equal(fs.existsSync(videoPath), false);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('processVideoFile preserves video and does NOT call trash when transcription fails', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'watcher-fail-'));
+  try {
+    const videoPath = path.join(tempDir, 'שיעור 3.mp4');
+    fs.writeFileSync(videoPath, Buffer.alloc(1024, 2));
+
+    const trashed = [];
+    const failingTranscriber = {
+      async transcribeAndSummarize() {
+        throw new Error('Simulated API error');
+      },
+    };
+    const mockExtract = async (_v, outDir) => {
+      const chunkPath = path.join(outDir, 'chunk_01.aac');
+      fs.writeFileSync(chunkPath, Buffer.alloc(32, 0xff));
+      return {
+        chunks: [{ index: 1, path: chunkPath, startSec: 0, endSec: 60, mimeType: 'audio/aac' }],
+        totalDurationSec: 60,
+        method: 'mock',
+      };
+    };
+
+    const res = await processVideoFile(videoPath, {
+      transcriber: failingTranscriber,
+      stabilitySeconds: 0.05,
+      pollIntervalMs: 20,
+      extractAudio: mockExtract,
+      moveToTrash: async (p) => {
+        trashed.push(p);
+      },
+    });
+
+    assert.equal(res.status, 'failed');
+    assert.equal(trashed.length, 0);
+    assert.equal(fs.existsSync(videoPath), true, 'Original video must remain untouched on error');
+    assert.equal(fs.existsSync(getOutputMarkdownPath(videoPath)), false);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('LectureWatcher detects newly saved video, creates .md, and trashes video', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'watcher-live-'));
+  const trashed = [];
+
+  const mockTranscriber = {
+    async transcribeAndSummarize({ lectureTitle }) {
+      return `# ${lectureTitle}\n\n## תקציר ההרצאה\nסיכום אוטומטי מלא של השיעור.\n\n---\n\n## תמלול מלא\n[00:00] ברוכים הבאים להרצאה בנושא תורת המשחקים.`;
+    },
+  };
+  const mockExtract = async (_v, outDir) => {
+    const chunkPath = path.join(outDir, 'chunk_01.aac');
+    fs.writeFileSync(chunkPath, Buffer.alloc(32, 0xff));
+    return {
+      chunks: [{ index: 1, path: chunkPath, startSec: 0, endSec: 60, mimeType: 'audio/aac' }],
+      totalDurationSec: 60,
+      method: 'mock',
+    };
+  };
+
+  const watcher = new LectureWatcher({
+    watchDir: tempDir,
+    stabilitySeconds: 0.1,
+    pollIntervalMs: 30,
+    transcriber: mockTranscriber,
+    extractAudio: mockExtract,
+    moveToTrash: async (p) => {
+      trashed.push(p);
+      fs.unlinkSync(p);
+    },
+  });
+
+  try {
+    await watcher.start();
+
+    // Write an ignored temp file and a valid video file
+    fs.writeFileSync(path.join(tempDir, 'ignored.mp4.part'), Buffer.alloc(256, 0));
+    const videoPath = path.join(tempDir, 'שיעור 4.mp4');
+    fs.writeFileSync(videoPath, Buffer.alloc(512, 3));
+
+    // Wait up to 3s for watcher to process
+    const expectedMd = getOutputMarkdownPath(videoPath);
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && (!fs.existsSync(expectedMd) || trashed.length === 0)) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+
+    assert.equal(fs.existsSync(expectedMd), true, 'Expected .md transcript to be created');
+    assert.deepEqual(trashed, [videoPath]);
+    assert.equal(fs.existsSync(path.join(tempDir, 'ignored.mp4.part')), true, 'Temp .part file should be ignored');
+  } finally {
+    await watcher.stop();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

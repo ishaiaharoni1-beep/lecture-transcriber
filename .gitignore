@@ -1,0 +1,8 @@
+node_modules/
+.env
+usage_stats.json
+watcher.log
+tray.log
+.installed_commit
+*.tmp
+inbox/
