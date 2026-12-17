@@ -106,10 +106,43 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       gap: 10px;
       flex-shrink: 0;
     }
+    .brand-icon-wrap {
+      position: relative;
+      width: 40px;
+      height: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .brand-ring {
+      position: absolute;
+      inset: 0;
+      width: 40px;
+      height: 40px;
+      transform: rotate(-90deg);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 220ms ease;
+    }
+    .brand-ring.active { opacity: 1; }
+    .brand-ring-track {
+      fill: none;
+      stroke: var(--hairline-strong);
+      stroke-width: 2.6;
+    }
+    .brand-ring-fill {
+      fill: none;
+      stroke: var(--ok);
+      stroke-width: 2.6;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 450ms ease, stroke 200ms ease;
+    }
+    .brand-ring-fill.paused { stroke: var(--warn); }
     .brand-icon {
-      width: 32px;
-      height: 32px;
-      border-radius: 10px;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
       background: var(--brand);
       display: flex;
       align-items: center;
@@ -1366,11 +1399,115 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       return svg;
     }
 
+    let lastIconKey = '';
+    const RING_CIRCUMFERENCE = 2 * Math.PI * 18;
+
+    function updateAppIconProgress(state, percent) {
+      const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
+      const isProcessing = state === 'processing';
+      const isPaused = state === 'paused';
+      const isActive = isProcessing || isPaused;
+
+      // 1. Update in-app header brand icon progress ring
+      const ringEl = document.getElementById('brandRing');
+      const ringFill = document.getElementById('brandRingFill');
+      if (ringEl && ringFill) {
+        if (isActive) {
+          ringEl.classList.add('active');
+          ringFill.classList.toggle('paused', isPaused);
+          const pct = Math.max(2, clamped);
+          ringFill.setAttribute('stroke-dashoffset', String(RING_CIRCUMFERENCE * (1 - pct / 100)));
+        } else {
+          ringEl.classList.remove('active');
+          ringFill.classList.remove('paused');
+          ringFill.setAttribute('stroke-dashoffset', String(RING_CIRCUMFERENCE));
+        }
+      }
+
+      // 2. Update dynamic Window & Taskbar favicon (bucketed to 2% steps to avoid DOM churn)
+      const bucket = isActive ? Math.round(clamped / 2) * 2 : -1;
+      const key = (isActive ? state : 'idle') + ':' + bucket;
+      if (key === lastIconKey) return;
+      lastIconKey = key;
+
+      const link = document.getElementById('appFavicon');
+      if (!link) return;
+      if (!isActive) {
+        link.href = '/icon.png';
+        return;
+      }
+
+      try {
+        const size = 128;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        const cx = size / 2;
+        const cy = size / 2;
+
+        // Outer circular track
+        ctx.beginPath();
+        ctx.arc(cx, cy, 56, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(161, 161, 170, 0.34)';
+        ctx.lineWidth = 11;
+        ctx.stroke();
+
+        // Active circular progress arc (12 o'clock clockwise)
+        const sweep = Math.max(0.04, clamped / 100) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 56, -Math.PI / 2, -Math.PI / 2 + sweep);
+        ctx.strokeStyle = isPaused ? '#f59e0b' : '#22c55e';
+        ctx.lineWidth = 11;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+
+        // Inner blue app circle
+        const grad = ctx.createLinearGradient(0, 22, 0, 106);
+        grad.addColorStop(0, '#3b82f6');
+        grad.addColorStop(1, '#2563eb');
+        ctx.beginPath();
+        ctx.arc(cx, cy, 42, 0, Math.PI * 2);
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        // 4 crisp white waveform bars centered inside
+        ctx.fillStyle = '#ffffff';
+        const bars = [
+          [38, 55, 9, 18],
+          [52, 40, 9, 48],
+          [66, 48, 9, 32],
+          [80, 58, 9, 12],
+        ];
+        for (const [bx, by, bw, bh] of bars) {
+          const r = 4.5;
+          ctx.beginPath();
+          ctx.moveTo(bx + r, by);
+          ctx.lineTo(bx + bw - r, by);
+          ctx.quadraticCurveTo(bx + bw, by, bx + bw, by + r);
+          ctx.lineTo(bx + bw, by + bh - r);
+          ctx.quadraticCurveTo(bx + bw, by + bh, bx + bw - r, by + bh);
+          ctx.lineTo(bx + r, by + bh);
+          ctx.quadraticCurveTo(bx, by + bh, bx, by + bh - r);
+          ctx.lineTo(bx, by + r);
+          ctx.quadraticCurveTo(bx, by, bx + r, by);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        link.href = canvas.toDataURL('image/png');
+      } catch {}
+    }
+
     function renderSnapshot(d) {
       const tr = t();
       const isProcessing = d.state === 'processing';
       const isPaused = d.state === 'paused' || Boolean(d.paused && d.currentFile);
       const isActiveJob = isProcessing || isPaused;
+
+      updateAppIconProgress(isPaused ? 'paused' : d.state, d.percent);
 
       document.getElementById('watchDir').textContent = d.watchDir || '';
 

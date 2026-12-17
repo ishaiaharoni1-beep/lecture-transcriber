@@ -8,10 +8,26 @@ Add-Type -AssemblyName System.Drawing
 try {
     Add-Type -TypeDefinition @"
 using System;
+using System.Text;
 using System.Runtime.InteropServices;
+
 public static class TrayNativeHelper {
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("user32.dll")]
+    public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
     [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
@@ -20,7 +36,79 @@ public static class TrayNativeHelper {
     public static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    public static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     public static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")]
+    public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    public static IntPtr FindDashboardWindow() {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+            if (!IsWindowVisible(hWnd)) return true;
+            StringBuilder cls = new StringBuilder(64);
+            GetClassName(hWnd, cls, cls.Capacity);
+            string className = cls.ToString();
+            if (!className.StartsWith("Chrome_WidgetWin_", StringComparison.OrdinalIgnoreCase)) return true;
+
+            StringBuilder sb = new StringBuilder(512);
+            int len = GetWindowText(hWnd, sb, sb.Capacity);
+            if (len <= 0) return true;
+            string title = sb.ToString();
+            if (title.IndexOf("Lecture Transcriber", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("\u05ea\u05de\u05dc\u05d5\u05dc \u05d4\u05e8\u05e6\u05d0\u05d5\u05ea", StringComparison.OrdinalIgnoreCase) >= 0) {
+                found = hWnd;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    public static bool FocusDashboardWindow() {
+        IntPtr hWnd = FindDashboardWindow();
+        if (hWnd == IntPtr.Zero) return false;
+
+        if (IsIconic(hWnd)) {
+            ShowWindow(hWnd, 9); // SW_RESTORE
+        } else {
+            ShowWindow(hWnd, 5); // SW_SHOW
+        }
+
+        uint curThread = GetCurrentThreadId();
+        IntPtr fg = GetForegroundWindow();
+        uint dummy;
+        uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out dummy) : 0;
+        uint targetThread = GetWindowThreadProcessId(hWnd, out dummy);
+
+        bool attachedFg = false;
+        bool attachedTarget = false;
+        try {
+            if (fgThread != 0 && fgThread != curThread) {
+                attachedFg = AttachThreadInput(curThread, fgThread, true);
+            }
+            if (targetThread != 0 && targetThread != curThread && targetThread != fgThread) {
+                attachedTarget = AttachThreadInput(curThread, targetThread, true);
+            }
+            BringWindowToTop(hWnd);
+            SetForegroundWindow(hWnd);
+        } finally {
+            if (attachedTarget) AttachThreadInput(curThread, targetThread, false);
+            if (attachedFg) AttachThreadInput(curThread, fgThread, false);
+        }
+        return true;
+    }
 }
 "@
 } catch {}
@@ -124,19 +212,9 @@ function Resolve-AppBrowser {
 }
 
 function Open-DashboardApp {
-    # Focus existing standalone app window if already open
+    # Focus existing standalone app window if already open (reliable Win32 EnumWindows check)
     try {
-        $existing = Get-Process -Name msedge, chrome, brave -ErrorAction SilentlyContinue | Where-Object {
-            $_.MainWindowHandle -ne [IntPtr]::Zero -and (
-                $_.MainWindowTitle -like "*Lecture Transcriber*" -or
-                $_.MainWindowTitle -like "*תמלול הרצאות*"
-            )
-        } | Select-Object -First 1
-        if ($existing) {
-            if ([TrayNativeHelper]::IsIconic($existing.MainWindowHandle)) {
-                [TrayNativeHelper]::ShowWindow($existing.MainWindowHandle, 9) | Out-Null
-            }
-            [TrayNativeHelper]::SetForegroundWindow($existing.MainWindowHandle) | Out-Null
+        if ([TrayNativeHelper]::FocusDashboardWindow()) {
             return
         }
     } catch {}
@@ -170,29 +248,83 @@ if (-not $createdNew) {
 }
 
 $script:trayHIcon = [IntPtr]::Zero
+$script:lastTrayIconKey = ""
 
-function New-TrayIcon {
+function New-TrayIcon([string]$state = "idle", [double]$percent = 0) {
     $bmp = New-Object System.Drawing.Bitmap(32, 32)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 56, 139, 253))
-    $g.FillEllipse($bgBrush, 1, 1, 30, 30)
+    $isActive = ($state -eq "processing") -or ($state -eq "paused")
+    if ($isActive) {
+        $clamped = [math]::Max(2.0, [math]::Min(100.0, $percent))
+        # Outer progress ring track
+        $trackPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(110, 161, 161, 170), 3.0)
+        $g.DrawEllipse($trackPen, 2, 2, 28, 28)
+        $trackPen.Dispose()
 
-    $barBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
-    $g.FillRectangle($barBrush, 8, 13, 3, 6)
-    $g.FillRectangle($barBrush, 13, 8, 3, 16)
-    $g.FillRectangle($barBrush, 18, 11, 3, 10)
-    $g.FillRectangle($barBrush, 23, 14, 3, 4)
+        # Active progress arc (green while transcribing, amber while paused)
+        $arcColor = if ($state -eq "paused") {
+            [System.Drawing.Color]::FromArgb(255, 245, 158, 11)
+        } else {
+            [System.Drawing.Color]::FromArgb(255, 34, 197, 94)
+        }
+        $arcPen = New-Object System.Drawing.Pen($arcColor, 3.0)
+        $arcPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
+        $arcPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
+        $sweep = [float](360.0 * ($clamped / 100.0))
+        $g.DrawArc($arcPen, 2, 2, 28, 28, -90.0, $sweep)
+        $arcPen.Dispose()
+
+        # Inner blue circle + 4 white waveform bars
+        $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 56, 139, 253))
+        $g.FillEllipse($bgBrush, 5, 5, 22, 22)
+        $barBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+        $g.FillRectangle($barBrush, 10, 14, 2, 4)
+        $g.FillRectangle($barBrush, 13, 10, 2, 12)
+        $g.FillRectangle($barBrush, 16, 12, 2, 8)
+        $g.FillRectangle($barBrush, 19, 14, 2, 4)
+        $bgBrush.Dispose()
+        $barBrush.Dispose()
+    } else {
+        $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 56, 139, 253))
+        $g.FillEllipse($bgBrush, 1, 1, 30, 30)
+
+        $barBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+        $g.FillRectangle($barBrush, 8, 13, 3, 6)
+        $g.FillRectangle($barBrush, 13, 8, 3, 16)
+        $g.FillRectangle($barBrush, 18, 11, 3, 10)
+        $g.FillRectangle($barBrush, 23, 14, 3, 4)
+        $bgBrush.Dispose()
+        $barBrush.Dispose()
+    }
 
     $g.Dispose()
-    $bgBrush.Dispose()
-    $barBrush.Dispose()
-    $script:trayHIcon = $bmp.GetHicon()
-    $icon = [System.Drawing.Icon]::FromHandle($script:trayHIcon)
+    $newHIcon = $bmp.GetHicon()
+    $icon = [System.Drawing.Icon]::FromHandle($newHIcon)
     $bmp.Dispose()
-    return $icon
+    return @{ Icon = $icon; Handle = $newHIcon }
+}
+
+function Set-TrayIconState([string]$state, [double]$percent) {
+    $isActive = ($state -eq "processing") -or ($state -eq "paused")
+    $bucket = if ($isActive) { [int]([math]::Round($percent / 5.0) * 5) } else { -1 }
+    $key = "$(if ($isActive) { $state } else { 'idle' }):$bucket"
+    if ($key -eq $script:lastTrayIconKey) { return }
+    $script:lastTrayIconKey = $key
+
+    $res = New-TrayIcon $state $percent
+    $oldIcon = $notifyIcon.Icon
+    $oldHandle = $script:trayHIcon
+    $notifyIcon.Icon = $res.Icon
+    $script:trayHIcon = $res.Handle
+    if ($oldIcon) {
+        try { $oldIcon.Dispose() } catch {}
+    }
+    if ($oldHandle -ne [IntPtr]::Zero) {
+        try { [TrayNativeHelper]::DestroyIcon($oldHandle) | Out-Null } catch {}
+    }
 }
 
 function Resolve-NodeExe {
@@ -252,7 +384,7 @@ if ($OpenDashboard) {
 }
 
 $notifyIcon = New-Object System.Windows.Forms.NotifyIcon
-$notifyIcon.Icon = New-TrayIcon
+Set-TrayIconState "idle" 0
 $notifyIcon.Text = $ui.Starting
 $notifyIcon.Visible = $true
 
@@ -359,11 +491,14 @@ $timer.Add_Tick({
     try {
         $s = Invoke-RestMethod -Uri $statusUrl -TimeoutSec 2 -ErrorAction Stop
         if ($s.watchDir) { $watchDir = $s.watchDir }
+        $pctVal = if ($null -ne $s.percent) { [double]$s.percent } else { 0.0 }
+        Set-TrayIconState ([string]$s.state) $pctVal
+
         if ($s.state -eq "processing") {
-            $pct = [math]::Round([double]$s.percent)
+            $pct = [math]::Round($pctVal)
             $tip = [string]::Format($ui.Busy, $pct, $s.currentFile)
         } elseif ($s.state -eq "paused") {
-            $pct = [math]::Round([double]$s.percent)
+            $pct = [math]::Round($pctVal)
             $tip = [string]::Format($ui.Paused, $pct, $s.currentFile)
         } elseif ($s.state -eq "error") {
             $tip = $ui.Error
@@ -374,6 +509,7 @@ $timer.Add_Tick({
         if ($tip.Length -gt 63) { $tip = $tip.Substring(0, 60) + "..." }
         $notifyIcon.Text = $tip
     } catch {
+        Set-TrayIconState "idle" 0
         $notifyIcon.Text = $ui.Connecting
     }
 })
