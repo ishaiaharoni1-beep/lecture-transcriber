@@ -66,6 +66,21 @@ export async function checkForUpdates({ appDir, githubRepo, githubToken = '' }) 
   const remoteCommit = data.sha || '';
   const commitMessage = data.commit?.message?.split('\n')[0] || '';
   const commitDate = data.commit?.committer?.date || '';
+
+  let remoteVersion = null;
+  try {
+    const pkgRes = await fetch(`https://api.github.com/repos/${githubRepo}/contents/package.json?ref=${branch}`, { headers });
+    if (pkgRes.ok) {
+      const pkgData = await pkgRes.json();
+      if (pkgData.content) {
+        const decoded = Buffer.from(pkgData.content, 'base64').toString('utf8');
+        remoteVersion = JSON.parse(decoded).version || null;
+      }
+    }
+  } catch {
+    // Optional metadata
+  }
+
   const hasUpdate = Boolean(remoteCommit && remoteCommit !== local.commit);
 
   return {
@@ -73,6 +88,7 @@ export async function checkForUpdates({ appDir, githubRepo, githubToken = '' }) 
     repo: githubRepo,
     branch,
     localVersion: local.version,
+    remoteVersion: remoteVersion || local.version,
     localCommit: local.commit ? local.commit.slice(0, 7) : 'unknown',
     remoteCommit: remoteCommit.slice(0, 7),
     remoteCommitFull: remoteCommit,

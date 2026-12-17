@@ -559,8 +559,8 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         } else if (!d.configured) {
           alert(d.message);
         } else if (!d.hasUpdate) {
-          alert(tr.upToDate(d.remoteCommit));
-        } else if (confirm(tr.confirmUpdate(d.remoteCommit, d.commitMessage))) {
+          alert(tr.upToDate('v' + (d.remoteVersion || d.localVersion) + ' · ' + d.remoteCommit));
+        } else if (confirm(tr.confirmUpdate('v' + (d.remoteVersion || '?') + ' · ' + d.remoteCommit, d.commitMessage))) {
           btn.textContent = tr.updating;
           const upRes = await fetch('/api/update/apply', { method: 'POST' });
           const upData = await upRes.json();
