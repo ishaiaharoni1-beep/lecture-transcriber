@@ -1,5 +1,89 @@
 import { GoogleGenAI, createPartFromUri, createUserContent } from '@google/genai';
 
+export const DEFAULT_TRANSCRIBE_MODELS = [
+  'gemini-transcribe-1',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+];
+
+export const DEFAULT_SUMMARY_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-3.1-flash-lite',
+  'gemini-4-hydrogen',
+  'gemini-4-neon',
+];
+
+const EXCLUDED_MODEL_PATTERNS = /embedding|imagen|veo|lyria|tts|image|live|robotics|aqa|bisheng|nano-banana|genie|decision/i;
+
+export function categorizeModels(rawModels) {
+  const transcribe = [];
+  const summary = [];
+
+  for (const m of rawModels || []) {
+    const id = String(m?.name || '').replace(/^models\//, '').trim();
+    if (!id) continue;
+    const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+    const lower = id.toLowerCase();
+
+    // Dedicated batch transcription models (exclude live streaming variants)
+    if (lower.includes('transcribe') && !lower.includes('live')) {
+      transcribe.push(id);
+      continue;
+    }
+
+    if (!lower.startsWith('gemini-')) continue;
+    if (EXCLUDED_MODEL_PATTERNS.test(lower)) continue;
+    if (methods.length > 0 && !methods.includes('generateContent')) continue;
+
+    summary.push(id);
+  }
+
+  // Sort newest versions first (descending lexicographical with numeric awareness)
+  const newestFirst = (a, b) => b.localeCompare(a, undefined, { numeric: true });
+  transcribe.sort(newestFirst);
+  summary.sort(newestFirst);
+
+  return {
+    transcribeModels: [...new Set([...transcribe, ...summary.slice(0, 6)])],
+    summaryModels: [...new Set(summary)],
+  };
+}
+
+export async function fetchAvailableModels(apiKey, fetchImpl = fetch) {
+  if (!apiKey || apiKey === 'your_gemini_api_key_here') {
+    return {
+      source: 'default',
+      transcribeModels: DEFAULT_TRANSCRIBE_MODELS,
+      summaryModels: DEFAULT_SUMMARY_MODELS,
+    };
+  }
+
+  try {
+    const res = await fetchImpl('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', {
+      headers: { 'x-goog-api-key': apiKey },
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    const { transcribeModels, summaryModels } = categorizeModels(data.models || []);
+
+    return {
+      source: 'live',
+      transcribeModels: transcribeModels.length > 0 ? transcribeModels : DEFAULT_TRANSCRIBE_MODELS,
+      summaryModels: summaryModels.length > 0 ? summaryModels : DEFAULT_SUMMARY_MODELS,
+    };
+  } catch {
+    return {
+      source: 'default',
+      transcribeModels: DEFAULT_TRANSCRIBE_MODELS,
+      summaryModels: DEFAULT_SUMMARY_MODELS,
+    };
+  }
+}
+
 export function formatTimestamp(totalSeconds) {
   const sec = Math.max(0, Math.floor(totalSeconds));
   const h = Math.floor(sec / 3600);

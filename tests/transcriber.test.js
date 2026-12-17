@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GeminiTranscriber, formatTimestamp, buildLectureMarkdown, formatDiarizedInteraction } from '../src/transcriber.js';
+import {
+  GeminiTranscriber,
+  formatTimestamp,
+  buildLectureMarkdown,
+  formatDiarizedInteraction,
+  categorizeModels,
+  fetchAvailableModels,
+  DEFAULT_TRANSCRIBE_MODELS,
+  DEFAULT_SUMMARY_MODELS,
+} from '../src/transcriber.js';
 
 test('formatTimestamp formats mm:ss and hh:mm:ss correctly', () => {
   assert.equal(formatTimestamp(0), '00:00');
@@ -187,4 +196,51 @@ test('GeminiTranscriber diarize_smart mode requests speaker diarization and poli
   assert.equal(interactionCalls[0].generation_config.transcription_config.mode.diarization_mode, 'speaker');
   assert.equal(modelCalls.length, 2);
   assert.match(markdown, /\*\*\[00:02\] Lecturer:\*\*/);
+});
+
+test('categorizeModels filters non-text/live models and sorts newest first', () => {
+  const raw = [
+    { name: 'models/gemini-transcribe-1', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-transcribe-2', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-transcribe-live-1', supportedGenerationMethods: ['bidiGenerateContent'] },
+    { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-4.0-pro', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
+    { name: 'models/imagen-3.0-generate-001', supportedGenerationMethods: ['predict'] },
+    { name: 'models/gemini-2.5-flash-tts', supportedGenerationMethods: ['generateContent'] },
+  ];
+
+  const { transcribeModels, summaryModels } = categorizeModels(raw);
+  assert.equal(transcribeModels[0], 'gemini-transcribe-2');
+  assert.equal(transcribeModels[1], 'gemini-transcribe-1');
+  assert.ok(!transcribeModels.includes('gemini-transcribe-live-1'));
+  assert.deepEqual(summaryModels, ['gemini-4.0-pro', 'gemini-3.5-flash-lite']);
+});
+
+test('fetchAvailableModels returns live models on success and falls back on error or missing key', async () => {
+  const noKey = await fetchAvailableModels('');
+  assert.equal(noKey.source, 'default');
+  assert.deepEqual(noKey.transcribeModels, DEFAULT_TRANSCRIBE_MODELS);
+  assert.deepEqual(noKey.summaryModels, DEFAULT_SUMMARY_MODELS);
+
+  const mockFetchOk = async () => ({
+    ok: true,
+    async json() {
+      return {
+        models: [
+          { name: 'models/gemini-transcribe-2', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-4.5-flash', supportedGenerationMethods: ['generateContent'] },
+        ],
+      };
+    },
+  });
+  const live = await fetchAvailableModels('test-key', mockFetchOk);
+  assert.equal(live.source, 'live');
+  assert.ok(live.transcribeModels.includes('gemini-transcribe-2'));
+  assert.deepEqual(live.summaryModels, ['gemini-4.5-flash']);
+
+  const mockFetchFail = async () => ({ ok: false, status: 500 });
+  const fallback = await fetchAvailableModels('test-key', mockFetchFail);
+  assert.equal(fallback.source, 'default');
+  assert.deepEqual(fallback.summaryModels, DEFAULT_SUMMARY_MODELS);
 });

@@ -7,7 +7,7 @@ import { loadConfig, updateEnvFile, normalizeTranscribeMode } from './src/config
 import { Logger } from './src/logger.js';
 import { ProgressTracker } from './src/progress.js';
 import { DashboardServer } from './src/dashboardServer.js';
-import { GeminiTranscriber } from './src/transcriber.js';
+import { GeminiTranscriber, fetchAvailableModels } from './src/transcriber.js';
 import { LectureWatcher } from './src/watcher.js';
 import { checkForUpdates, applyUpdate } from './src/updater.js';
 
@@ -229,6 +229,7 @@ async function main() {
       }
     },
     onBrowseFolder: () => browseWindowsFolder(watcher.watchDir),
+    onListModels: () => fetchAvailableModels(currentApiKey),
     onCheckUpdate: () => checkForUpdates({
       appDir: APP_DIR,
       githubRepo: currentGithubRepo,

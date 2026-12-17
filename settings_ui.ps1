@@ -13,7 +13,7 @@ if (-not (Test-Path $envFile) -and (Test-Path $exampleFile)) {
     Copy-Item $exampleFile $envFile
 }
 
-$appVersion = "1.1.1"
+$appVersion = "1.2.0"
 if (Test-Path $pkgFile) {
     try {
         $pkgObj = Get-Content -Raw -Encoding UTF8 $pkgFile | ConvertFrom-Json
@@ -105,70 +105,78 @@ $script:isHebrew = ($uiLang -eq 'he') -or ($regLang -eq 'he')
 
 $STRINGS = @{
     en = @{
-        WindowTitle  = "Settings – Automatic Lecture Transcriber (v$appVersion)"
-        HeaderTitle  = "Automatic Lecture Transcriber"
-        HeaderSub    = "v$appVersion · Configure API key, hot folder, models, and speaker diarization"
-        LangBtn      = "עברית"
-        UpdateBtn    = "Check for Updates"
-        CheckingBtn  = "Checking..."
-        ApiKeyLbl    = "Gemini API Key (free at aistudio.google.com/apikey)"
-        ClearBtn     = "Clear Key"
-        ShowBtn      = "Show"
-        HideBtn      = "Hide"
-        DirLbl       = "Watch Folder (hot folder for video & audio)"
-        BrowseBtn    = "Browse..."
-        BrowseDesc   = "Select watch folder for automatic transcription"
-        TrLbl        = "Transcription Model"
-        SumLbl       = "Summary Model"
-        ModeLbl      = "Transcription & Speaker Diarization Mode"
-        Mode0        = "Hybrid (Recommended): Speaker Diarization + Light Cleanup"
-        Mode1        = "Speaker Diarization + Timestamps (Verbatim)"
-        Mode2        = "Smart Clean Transcript (No Speaker Diarization)"
-        IdleLbl      = "Auto-shutdown after idle minutes (0 = never stop)"
-        SaveBtn      = "Save Settings"
-        CloseBtn     = "Close"
-        ClearedMsg   = "API key cleared. Click 'Save Settings' to remove it from .env before sharing."
-        ClearedTitle = "Clear API Key"
-        SavedMsg     = "Settings saved! If the service is already running, right-click the tray icon and choose 'Restart Service'."
-        SavedTitle   = "Saved"
-        UpToDate     = "You are up to date! (v{0} · {1})"
-        UpdateAsk    = "Update available (v{0} · {1}):`n{2}`n`nInstall now? Your .env and usage history will be preserved."
-        UpdateDone   = "Updated to {0}! Right-click the tray icon -> 'Restart Service' to apply."
-        UpdateTitle  = "Updates"
-        SrvStopped   = "The background service is not running. Start the transcriber first to use 1-click updates."
+        WindowTitle      = "Settings – Automatic Lecture Transcriber (v$appVersion)"
+        HeaderTitle      = "Automatic Lecture Transcriber"
+        HeaderSub        = "v$appVersion · Configure API key, hot folder, models, and speaker diarization"
+        LangBtn          = "עברית"
+        UpdateBtn        = "Check for Updates"
+        CheckingBtn      = "Checking..."
+        ApiKeyLbl        = "Gemini API Key (free at aistudio.google.com/apikey)"
+        ClearBtn         = "Clear Key"
+        ShowBtn          = "Show"
+        HideBtn          = "Hide"
+        DirLbl           = "Watch Folder (hot folder for video & audio)"
+        BrowseBtn        = "Browse..."
+        BrowseDesc       = "Select watch folder for automatic transcription"
+        TrLbl            = "Transcription Model"
+        SumLbl           = "Summary Model"
+        RefreshModelsBtn = "Refresh Models"
+        LoadingModels    = "Fetching latest models from Gemini API..."
+        ModelsLive       = "Live from Gemini API ({0} models available)"
+        ModelsDefault    = "Using default model list (add API key or connect to refresh)"
+        ModeLbl          = "Transcription & Speaker Diarization Mode"
+        Mode0            = "Hybrid (Recommended): Speaker Diarization + Light Cleanup"
+        Mode1            = "Speaker Diarization + Timestamps (Verbatim)"
+        Mode2            = "Smart Clean Transcript (No Speaker Diarization)"
+        IdleLbl          = "Auto-shutdown after idle minutes (0 = never stop)"
+        SaveBtn          = "Save Settings"
+        CloseBtn         = "Close"
+        ClearedMsg       = "API key cleared. Click 'Save Settings' to remove it from .env before sharing."
+        ClearedTitle     = "Clear API Key"
+        SavedMsg         = "Settings saved! If the service is already running, right-click the tray icon and choose 'Restart Service'."
+        SavedTitle       = "Saved"
+        UpToDate         = "You are up to date! (v{0} · {1})"
+        UpdateAsk        = "Update available (v{0} · {1}):`n{2}`n`nInstall now? Your .env and usage history will be preserved."
+        UpdateDone       = "Updated to {0}! Right-click the tray icon -> 'Restart Service' to apply."
+        UpdateTitle      = "Updates"
+        SrvStopped       = "The background service is not running. Start the transcriber first to use 1-click updates."
     }
     he = @{
-        WindowTitle  = "הגדרות – תמלול הרצאות אוטומטי (v$appVersion)"
-        HeaderTitle  = "תמלול הרצאות אוטומטי"
-        HeaderSub    = "גרסה v$appVersion · הגדרת מפתח API, תיקיית מעקב, מודלים וחלוקה לדוברים"
-        LangBtn      = "EN"
-        UpdateBtn    = "בדוק עדכונים"
-        CheckingBtn  = "בודק..."
-        ApiKeyLbl    = "מפתח Gemini API (חינם ב-aistudio.google.com/apikey)"
-        ClearBtn     = "נקה לשיתוף"
-        ShowBtn      = "הצג"
-        HideBtn      = "הסתר"
-        DirLbl       = "תיקיית המעקב (תיקייה חמה לווידיאו ואודיו)"
-        BrowseBtn    = "בחר תיקייה..."
-        BrowseDesc   = "בחר תיקיית מעקב לתמלול אוטומטי"
-        TrLbl        = "מודל תמלול"
-        SumLbl       = "מודל סיכום"
-        ModeLbl      = "מצב תמלול וחלוקה לדוברים"
-        Mode0        = "משולב (מומלץ): חלוקה לדוברים + ניקוי קל"
-        Mode1        = "חלוקה לדוברים + חותמות זמן (verbatim)"
-        Mode2        = "תמלול חכם נקי (ללא חלוקה לדוברים)"
-        IdleLbl      = "כיבוי אוטומטי לאחר דקות ללא קבצים (0 = ללא כיבוי)"
-        SaveBtn      = "שמור הגדרות"
-        CloseBtn     = "סגור"
-        ClearedMsg   = "המפתח נוקה מהשדה. לחץ 'שמור הגדרות' כדי למחוק אותו מ-.env לפני שיתוף."
-        ClearedTitle = "ניקוי מפתח"
-        SavedMsg     = "ההגדרות נשמרו בהצלחה! אם השירות כבר רץ ברקע, לחץ קליק ימני על האייקון במגש ובחר 'הפעל מחדש שירות'."
-        SavedTitle   = "נשמר"
-        UpToDate     = "הגרסה שלך מעודכנת! (v{0} · {1})"
-        UpdateAsk    = "נמצא עדכון חדש (v{0} · {1}):`n{2}`n`nלהתקין עכשיו? ה-.env וההיסטוריה שלך יישמרו."
-        UpdateDone   = "העדכון הותקן בהצלחה ({0})! לחץ קליק ימני על האייקון במגש -> 'הפעל מחדש שירות'."
-        UpdateTitle  = "עדכונים"
-        SrvStopped   = "שירות הרקע אינו פועל כרגע. הפעל את התוכנה תחילה כדי להשתמש בעדכון בלחיצה."
+        WindowTitle      = "הגדרות – תמלול הרצאות אוטומטי (v$appVersion)"
+        HeaderTitle      = "תמלול הרצאות אוטומטי"
+        HeaderSub        = "גרסה v$appVersion · הגדרת מפתח API, תיקיית מעקב, מודלים וחלוקה לדוברים"
+        LangBtn          = "EN"
+        UpdateBtn        = "בדוק עדכונים"
+        CheckingBtn      = "בודק..."
+        ApiKeyLbl        = "מפתח Gemini API (חינם ב-aistudio.google.com/apikey)"
+        ClearBtn         = "נקה לשיתוף"
+        ShowBtn          = "הצג"
+        HideBtn          = "הסתר"
+        DirLbl           = "תיקיית המעקב (תיקייה חמה לווידיאו ואודיו)"
+        BrowseBtn        = "בחר תיקייה..."
+        BrowseDesc       = "בחר תיקיית מעקב לתמלול אוטומטי"
+        TrLbl            = "מודל תמלול"
+        SumLbl           = "מודל סיכום"
+        RefreshModelsBtn = "רענן מודלים"
+        LoadingModels    = "טוען מודלים עדכניים מ-Gemini API..."
+        ModelsLive       = "עודכן בזמן אמת מ-Gemini API ({0} מודלים זמינים)"
+        ModelsDefault    = "רשימת ברירת מחדל (הזן מפתח API או בדוק חיבור לרענון)"
+        ModeLbl          = "מצב תמלול וחלוקה לדוברים"
+        Mode0            = "משולב (מומלץ): חלוקה לדוברים + ניקוי קל"
+        Mode1            = "חלוקה לדוברים + חותמות זמן (verbatim)"
+        Mode2            = "תמלול חכם נקי (ללא חלוקה לדוברים)"
+        IdleLbl          = "כיבוי אוטומטי לאחר דקות ללא קבצים (0 = ללא כיבוי)"
+        SaveBtn          = "שמור הגדרות"
+        CloseBtn         = "סגור"
+        ClearedMsg       = "המפתח נוקה מהשדה. לחץ 'שמור הגדרות' כדי למחוק אותו מ-.env לפני שיתוף."
+        ClearedTitle     = "ניקוי מפתח"
+        SavedMsg         = "ההגדרות נשמרו בהצלחה! אם השירות כבר רץ ברקע, לחץ קליק ימני על האייקון במגש ובחר 'הפעל מחדש שירות'."
+        SavedTitle       = "נשמר"
+        UpToDate         = "הגרסה שלך מעודכנת! (v{0} · {1})"
+        UpdateAsk        = "נמצא עדכון חדש (v{0} · {1}):`n{2}`n`nלהתקין עכשיו? ה-.env וההיסטוריה שלך יישמרו."
+        UpdateDone       = "העדכון הותקן בהצלחה ({0})! לחץ קליק ימני על האייקון במגש -> 'הפעל מחדש שירות'."
+        UpdateTitle      = "עדכונים"
+        SrvStopped       = "שירות הרקע אינו פועל כרגע. הפעל את התוכנה תחילה כדי להשתמש בעדכון בלחיצה."
     }
 }
 
@@ -176,7 +184,7 @@ $STRINGS = @{
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Settings – Automatic Lecture Transcriber"
-        Width="660" Height="620"
+        Width="660" Height="655"
         WindowStartupLocation="CenterScreen"
         ResizeMode="NoResize"
         Background="#0F172A"
@@ -244,12 +252,18 @@ $STRINGS = @{
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Height" Value="36"/>
             <Setter Property="FontSize" Value="13"/>
+            <Setter Property="MaxDropDownHeight" Value="240"/>
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ComboBox">
                         <Grid>
-                            <Border x:Name="comboBd" Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="6"/>
-                            <ToggleButton x:Name="ToggleButton" Focusable="False" ClickMode="Press"
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="30"/>
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="comboBd" Grid.ColumnSpan="2" Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="6"/>
+                            <ToggleButton x:Name="ToggleButton" Grid.Column="0" Grid.ColumnSpan="2" Focusable="False" ClickMode="Press" Cursor="Hand"
                                           IsChecked="{Binding Path=IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
                                 <ToggleButton.Template>
                                     <ControlTemplate TargetType="ToggleButton">
@@ -266,20 +280,23 @@ $STRINGS = @{
                                     </ControlTemplate>
                                 </ToggleButton.Template>
                             </ToggleButton>
-                            <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False"
+                            <ContentPresenter x:Name="ContentSite" Grid.Column="0" IsHitTestVisible="False"
                                               Content="{TemplateBinding SelectionBoxItem}"
                                               ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
-                                              Margin="10,0,32,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-                            <TextBox x:Name="PART_EditableTextBox" Visibility="Hidden"
+                                              Margin="10,0,4,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                            <TextBox x:Name="PART_EditableTextBox" Grid.Column="0" Visibility="Collapsed"
                                      Background="Transparent" Foreground="#F1F5F9" CaretBrush="#38BDF8"
-                                     BorderThickness="0" Padding="10,0,32,0" VerticalContentAlignment="Center"
+                                     BorderThickness="0" Padding="10,0,4,0" VerticalContentAlignment="Center"
                                      IsReadOnly="{TemplateBinding IsReadOnly}"/>
-                            <Popup x:Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
-                                   AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
-                                <Border Background="#0F172A" BorderBrush="#475569" BorderThickness="1" CornerRadius="6"
-                                        MinWidth="{TemplateBinding ActualWidth}" MaxHeight="220" Margin="0,3,0,0">
-                                    <ScrollViewer SnapsToDevicePixels="True">
-                                        <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
+                            <Popup x:Name="PART_Popup" Placement="Bottom"
+                                   PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+                                   IsOpen="{Binding Path=IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                   AllowsTransparency="True" Focusable="False" StaysOpen="False" PopupAnimation="Slide">
+                                <Border x:Name="DropDownBorder" Background="#0F172A" BorderBrush="#475569" BorderThickness="1" CornerRadius="6"
+                                        MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
+                                        MaxHeight="{TemplateBinding MaxDropDownHeight}" Margin="0,3,0,0">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto" SnapsToDevicePixels="True">
+                                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
                                     </ScrollViewer>
                                 </Border>
                             </Popup>
@@ -287,7 +304,13 @@ $STRINGS = @{
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsEditable" Value="True">
                                 <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
-                                <Setter TargetName="ContentSite" Property="Visibility" Value="Hidden"/>
+                                <Setter TargetName="ContentSite" Property="Visibility" Value="Collapsed"/>
+                                <Setter TargetName="ToggleButton" Property="Grid.Column" Value="1"/>
+                                <Setter TargetName="ToggleButton" Property="Grid.ColumnSpan" Value="1"/>
+                            </Trigger>
+                            <Trigger Property="IsDropDownOpen" Value="True">
+                                <Setter TargetName="ToggleButton" Property="IsHitTestVisible" Value="False"/>
+                                <Setter TargetName="comboBd" Property="BorderBrush" Value="#38BDF8"/>
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="comboBd" Property="BorderBrush" Value="#38BDF8"/>
@@ -421,7 +444,7 @@ $STRINGS = @{
                 </Grid>
 
                 <!-- Models side by side -->
-                <Grid Margin="0,0,0,14">
+                <Grid Margin="0,0,0,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="12"/>
@@ -435,6 +458,14 @@ $STRINGS = @{
                         <TextBlock x:Name="LblSum" Style="{StaticResource FieldLabel}"/>
                         <ComboBox x:Name="CmbSum" Style="{StaticResource DarkCombo}" IsEditable="True" FlowDirection="LeftToRight"/>
                     </StackPanel>
+                </Grid>
+                <Grid Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="TxtModelsStatus" Grid.Column="0" Foreground="#94A3B8" FontSize="11.5" VerticalAlignment="Center"/>
+                    <Button x:Name="BtnRefreshModels" Grid.Column="1" Style="{StaticResource SecondaryBtn}" Padding="10,4" FontSize="11.5"/>
                 </Grid>
 
                 <!-- Speaker Diarization Mode -->
@@ -477,30 +508,32 @@ $window = [Windows.Markup.XamlReader]::Load($reader)
 $appIconImg = New-AppIconImageSource
 $window.Icon = $appIconImg
 
-$RootGrid     = $window.FindName("RootGrid")
-$HeaderIcon   = $window.FindName("HeaderIcon")
-$HeaderTitle  = $window.FindName("HeaderTitle")
-$HeaderSub    = $window.FindName("HeaderSub")
-$LangBtn      = $window.FindName("LangBtn")
-$LblApiKey    = $window.FindName("LblApiKey")
-$PwdApiKey    = $window.FindName("PwdApiKey")
-$TxtApiKey    = $window.FindName("TxtApiKey")
-$BtnToggleKey = $window.FindName("BtnToggleKey")
-$BtnClearKey  = $window.FindName("BtnClearKey")
-$LblDir       = $window.FindName("LblDir")
-$TxtDir       = $window.FindName("TxtDir")
-$BtnBrowse    = $window.FindName("BtnBrowse")
-$LblTr        = $window.FindName("LblTr")
-$CmbTr        = $window.FindName("CmbTr")
-$LblSum       = $window.FindName("LblSum")
-$CmbSum       = $window.FindName("CmbSum")
-$LblMode      = $window.FindName("LblMode")
-$CmbMode      = $window.FindName("CmbMode")
-$LblIdle      = $window.FindName("LblIdle")
-$TxtIdle      = $window.FindName("TxtIdle")
-$BtnUpdate    = $window.FindName("BtnUpdate")
-$BtnSave      = $window.FindName("BtnSave")
-$BtnClose     = $window.FindName("BtnClose")
+$RootGrid         = $window.FindName("RootGrid")
+$HeaderIcon       = $window.FindName("HeaderIcon")
+$HeaderTitle      = $window.FindName("HeaderTitle")
+$HeaderSub        = $window.FindName("HeaderSub")
+$LangBtn          = $window.FindName("LangBtn")
+$LblApiKey        = $window.FindName("LblApiKey")
+$PwdApiKey        = $window.FindName("PwdApiKey")
+$TxtApiKey        = $window.FindName("TxtApiKey")
+$BtnToggleKey     = $window.FindName("BtnToggleKey")
+$BtnClearKey      = $window.FindName("BtnClearKey")
+$LblDir           = $window.FindName("LblDir")
+$TxtDir           = $window.FindName("TxtDir")
+$BtnBrowse        = $window.FindName("BtnBrowse")
+$LblTr            = $window.FindName("LblTr")
+$CmbTr            = $window.FindName("CmbTr")
+$LblSum           = $window.FindName("LblSum")
+$CmbSum           = $window.FindName("CmbSum")
+$TxtModelsStatus  = $window.FindName("TxtModelsStatus")
+$BtnRefreshModels = $window.FindName("BtnRefreshModels")
+$LblMode          = $window.FindName("LblMode")
+$CmbMode          = $window.FindName("CmbMode")
+$LblIdle          = $window.FindName("LblIdle")
+$TxtIdle          = $window.FindName("TxtIdle")
+$BtnUpdate        = $window.FindName("BtnUpdate")
+$BtnSave          = $window.FindName("BtnSave")
+$BtnClose         = $window.FindName("BtnClose")
 
 $HeaderIcon.Source = $appIconImg
 
@@ -511,15 +544,109 @@ $TxtApiKey.Text = $currentKey
 $TxtDir.Text = $currentDir
 $TxtIdle.Text = $currentIdle
 $script:showingKey = $false
+$script:modelsSource = "default"
+$script:modelsLiveCount = 0
 
-foreach ($m in @("gemini-transcribe-1", "gemini-3.5-flash-lite", "gemini-3.8-flash")) { [void]$CmbTr.Items.Add($m) }
-$CmbTr.Text = $currentTranscribe
+function Set-ComboModels($combo, $models, $preserveText) {
+    $keep = if ($preserveText) { $preserveText } else { $combo.Text }
+    $combo.Items.Clear()
+    foreach ($m in $models) {
+        if ($m) { [void]$combo.Items.Add([string]$m) }
+    }
+    $combo.Text = $keep
+}
 
-foreach ($m in @("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-flash-lite", "gemini-4-hydrogen", "gemini-4-neon")) { [void]$CmbSum.Items.Add($m) }
-$CmbSum.Text = $currentSummary
+$defaultTrModels = @("gemini-transcribe-1", "gemini-3.5-flash-lite", "gemini-3.8-flash")
+$defaultSumModels = @("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-flash-lite", "gemini-4-hydrogen", "gemini-4-neon")
+Set-ComboModels $CmbTr $defaultTrModels $currentTranscribe
+Set-ComboModels $CmbSum $defaultSumModels $currentSummary
 
 $selectedModeIdx = [Array]::IndexOf($MODE_VALUES, $currentMode)
 if ($selectedModeIdx -lt 0) { $selectedModeIdx = 0 }
+
+function Update-ModelsStatusLabel {
+    $t = $STRINGS[(if ($script:isHebrew) { "he" } else { "en" })]
+    if ($script:modelsSource -eq "live") {
+        $TxtModelsStatus.Text = [string]::Format($t.ModelsLive, $script:modelsLiveCount)
+        $TxtModelsStatus.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString("#4ADE80")
+    } elseif ($script:modelsSource -eq "loading") {
+        $TxtModelsStatus.Text = $t.LoadingModels
+        $TxtModelsStatus.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString("#38BDF8")
+    } else {
+        $TxtModelsStatus.Text = $t.ModelsDefault
+        $TxtModelsStatus.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString("#94A3B8")
+    }
+}
+
+function Load-LiveModels {
+    $BtnRefreshModels.IsEnabled = $false
+    $script:modelsSource = "loading"
+    Update-ModelsStatusLabel
+
+    $trList = $null
+    $sumList = $null
+    $source = "default"
+
+    # 1. Try local dashboard server first if running
+    try {
+        $res = Invoke-RestMethod -Uri "http://127.0.0.1:$dashboardPort/api/models" -TimeoutSec 4 -ErrorAction Stop
+        if ($res -and $res.source -eq "live" -and $res.summaryModels) {
+            $trList = @($res.transcribeModels)
+            $sumList = @($res.summaryModels)
+            $source = "live"
+        }
+    } catch {}
+
+    # 2. Fallback: query Gemini API directly if background service is stopped
+    if ($source -ne "live") {
+        $key = if ($script:showingKey) { $TxtApiKey.Text.Trim() } else { $PwdApiKey.Password.Trim() }
+        if ($key -and $key -ne "your_gemini_api_key_here") {
+            try {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                $headers = @{ "x-goog-api-key" = $key }
+                $apiRes = Invoke-RestMethod -Uri "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200" -Headers $headers -TimeoutSec 8 -ErrorAction Stop
+                $rawModels = @($apiRes.models)
+                $trFound = New-Object System.Collections.Generic.List[string]
+                $sumFound = New-Object System.Collections.Generic.List[string]
+                $excludeRegex = 'embedding|imagen|veo|lyria|tts|image|live|robotics|aqa|bisheng|nano-banana|genie|decision'
+                foreach ($m in $rawModels) {
+                    $id = ([string]$m.name) -replace '^models/', ''
+                    if (-not $id) { continue }
+                    $lower = $id.ToLowerInvariant()
+                    $methods = @($m.supportedGenerationMethods)
+                    if ($lower -like '*transcribe*' -and $lower -notlike '*live*') {
+                        $trFound.Add($id)
+                        continue
+                    }
+                    if (-not $lower.StartsWith('gemini-')) { continue }
+                    if ($lower -match $excludeRegex) { continue }
+                    if ($methods.Count -gt 0 -and ($methods -notcontains 'generateContent')) { continue }
+                    $sumFound.Add($id)
+                }
+                $trSorted = @($trFound | Sort-Object -Descending -Unique)
+                $sumSorted = @($sumFound | Sort-Object -Descending -Unique)
+                if ($sumSorted.Count -gt 0) {
+                    $topSum = $sumSorted | Select-Object -First 6
+                    $trList = @($trSorted + $topSum | Select-Object -Unique)
+                    $sumList = $sumSorted
+                    $source = "live"
+                }
+            } catch {}
+        }
+    }
+
+    if ($source -eq "live") {
+        Set-ComboModels $CmbTr $trList $CmbTr.Text
+        Set-ComboModels $CmbSum $sumList $CmbSum.Text
+        $script:modelsSource = "live"
+        $script:modelsLiveCount = $sumList.Count
+    } else {
+        $script:modelsSource = "default"
+        $script:modelsLiveCount = 0
+    }
+    Update-ModelsStatusLabel
+    $BtnRefreshModels.IsEnabled = $true
+}
 
 function Apply-Language {
     $langKey = if ($script:isHebrew) { "he" } else { "en" }
@@ -537,6 +664,7 @@ function Apply-Language {
     $BtnBrowse.Content = $t.BrowseBtn
     $LblTr.Text = $t.TrLbl
     $LblSum.Text = $t.SumLbl
+    $BtnRefreshModels.Content = $t.RefreshModelsBtn
     $LblMode.Text = $t.ModeLbl
     $LblIdle.Text = $t.IdleLbl
     $BtnSave.Content = $t.SaveBtn
@@ -548,9 +676,13 @@ function Apply-Language {
     [void]$CmbMode.Items.Add($t.Mode1)
     [void]$CmbMode.Items.Add($t.Mode2)
     $CmbMode.SelectedIndex = $prevIdx
+    Update-ModelsStatusLabel
 }
 
 Apply-Language
+
+$window.Add_ContentRendered({ Load-LiveModels })
+$BtnRefreshModels.Add_Click({ Load-LiveModels })
 
 $LangBtn.Add_Click({
     $script:isHebrew = -not $script:isHebrew

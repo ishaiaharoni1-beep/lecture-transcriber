@@ -527,6 +527,21 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       refresh();
     });
 
+    async function loadModels() {
+      try {
+        const res = await fetch('/api/models', { cache: 'no-store' });
+        if (!res.ok) return;
+        const d = await res.json();
+        const fillList = (id, items) => {
+          if (!Array.isArray(items) || items.length === 0) return;
+          const dl = document.getElementById(id);
+          dl.innerHTML = items.map((m) => '<option value="' + m + '"></option>').join('');
+        };
+        fillList('transcribeModelsList', d.transcribeModels);
+        fillList('summaryModelsList', d.summaryModels);
+      } catch {}
+    }
+
     async function loadSettings() {
       try {
         const res = await fetch('/api/settings', { cache: 'no-store' });
@@ -725,6 +740,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     }
 
     applyLanguage();
+    loadModels();
     loadSettings();
     refresh();
     setInterval(refresh, 1500);
@@ -759,6 +775,7 @@ export class DashboardServer {
     getSettings = null,
     onSaveSettings = null,
     onBrowseFolder = null,
+    onListModels = null,
     onCheckUpdate = null,
     onApplyUpdate = null,
   }) {
@@ -769,6 +786,7 @@ export class DashboardServer {
     this.getSettings = getSettings;
     this.onSaveSettings = onSaveSettings;
     this.onBrowseFolder = onBrowseFolder;
+    this.onListModels = onListModels;
     this.onCheckUpdate = onCheckUpdate;
     this.onApplyUpdate = onApplyUpdate;
     this.server = null;
@@ -781,6 +799,15 @@ export class DashboardServer {
           const snapshot = this.progress.getSnapshot();
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
           res.end(JSON.stringify(snapshot));
+          return;
+        }
+
+        if (req.url === '/api/models' && req.method === 'GET') {
+          const models = this.onListModels
+            ? await this.onListModels()
+            : { source: 'default', transcribeModels: [], summaryModels: [] };
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify(models));
           return;
         }
 
