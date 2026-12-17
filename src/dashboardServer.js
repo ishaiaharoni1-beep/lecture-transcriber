@@ -1424,90 +1424,24 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         }
       }
 
-      // 2. Update dynamic Window & Taskbar favicon (bucketed to 2% steps to avoid DOM churn)
-      const bucket = isActive ? Math.round(clamped / 2) * 2 : -1;
+      // 2. Update Window & Taskbar favicon via real HTTP /icon.png?s=...&p=... URL
+      // (Edge/Chrome --app mode refreshes native Windows taskbar icons from HTTP URLs, not data: URIs)
+      const bucket = isActive ? Math.max(2, Math.round(clamped / 2) * 2) : -1;
       const key = (isActive ? state : 'idle') + ':' + bucket;
       if (key === lastIconKey) return;
       lastIconKey = key;
 
       const oldLink = document.getElementById('appFavicon');
       if (!oldLink) return;
-      const setFaviconHref = (href) => {
-        const next = document.createElement('link');
-        next.id = 'appFavicon';
-        next.rel = 'icon';
-        next.type = 'image/png';
-        next.sizes = '128x128';
-        next.href = href;
-        oldLink.replaceWith(next);
-      };
-      if (!isActive) {
-        setFaviconHref('/icon.png');
-        return;
-      }
-
-      try {
-        const size = 128;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        const cx = size / 2;
-        const cy = size / 2;
-
-        // Outer circular track
-        ctx.beginPath();
-        ctx.arc(cx, cy, 56, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(161, 161, 170, 0.34)';
-        ctx.lineWidth = 11;
-        ctx.stroke();
-
-        // Active circular progress arc (12 o'clock clockwise)
-        const sweep = Math.max(0.04, clamped / 100) * Math.PI * 2;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 56, -Math.PI / 2, -Math.PI / 2 + sweep);
-        ctx.strokeStyle = isPaused ? '#f59e0b' : '#22c55e';
-        ctx.lineWidth = 11;
-        ctx.lineCap = 'round';
-        ctx.stroke();
-
-        // Inner blue app circle
-        const grad = ctx.createLinearGradient(0, 22, 0, 106);
-        grad.addColorStop(0, '#3b82f6');
-        grad.addColorStop(1, '#2563eb');
-        ctx.beginPath();
-        ctx.arc(cx, cy, 42, 0, Math.PI * 2);
-        ctx.fillStyle = grad;
-        ctx.fill();
-
-        // 4 crisp white waveform bars centered inside
-        ctx.fillStyle = '#ffffff';
-        const bars = [
-          [38, 55, 9, 18],
-          [52, 40, 9, 48],
-          [66, 48, 9, 32],
-          [80, 58, 9, 12],
-        ];
-        for (const [bx, by, bw, bh] of bars) {
-          const r = 4.5;
-          ctx.beginPath();
-          ctx.moveTo(bx + r, by);
-          ctx.lineTo(bx + bw - r, by);
-          ctx.quadraticCurveTo(bx + bw, by, bx + bw, by + r);
-          ctx.lineTo(bx + bw, by + bh - r);
-          ctx.quadraticCurveTo(bx + bw, by + bh, bx + bw - r, by + bh);
-          ctx.lineTo(bx + r, by + bh);
-          ctx.quadraticCurveTo(bx, by + bh, bx, by + bh - r);
-          ctx.lineTo(bx, by + r);
-          ctx.quadraticCurveTo(bx, by, bx + r, by);
-          ctx.closePath();
-          ctx.fill();
-        }
-
-        setFaviconHref(canvas.toDataURL('image/png'));
-      } catch {}
+      const next = document.createElement('link');
+      next.id = 'appFavicon';
+      next.rel = 'icon';
+      next.type = 'image/png';
+      next.sizes = '128x128';
+      next.href = isActive
+        ? ('/icon.png?s=' + encodeURIComponent(state) + '&p=' + bucket)
+        : '/icon.png';
+      oldLink.replaceWith(next);
     }
 
     function renderSnapshot(d) {
@@ -2191,11 +2125,15 @@ export class DashboardServer {
 
         if (reqPath === '/icon.png' && req.method === 'GET') {
           this._verifyLocalRequest(req);
-          const png = getAppIconPng();
+          const parsedUrl = new URL(req.url || '/icon.png', 'http://127.0.0.1');
+          const iconState = parsedUrl.searchParams.get('s') || 'idle';
+          const iconPct = Number(parsedUrl.searchParams.get('p') || 0);
+          const isDynamic = iconState === 'processing' || iconState === 'paused';
+          const png = getAppIconPng(isDynamic ? iconState : 'idle', iconPct);
           res.writeHead(200, {
             ...BASE_SECURITY_HEADERS,
             'Content-Type': 'image/png',
-            'Cache-Control': 'public, max-age=86400',
+            'Cache-Control': isDynamic ? 'no-store' : 'public, max-age=86400',
           });
           res.end(png);
           return;

@@ -53,17 +53,54 @@ public static class TrayNativeHelper {
     [DllImport("user32.dll")]
     public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
 
-    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
-    public static extern IntPtr SendMessageTimeout(
-        IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam,
-        uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+    [ComImport]
+    [Guid("EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ITaskbarList3 {
+        [PreserveSig] void HrInit();
+        [PreserveSig] void AddTab(IntPtr hwnd);
+        [PreserveSig] void DeleteTab(IntPtr hwnd);
+        [PreserveSig] void ActivateTab(IntPtr hwnd);
+        [PreserveSig] void SetActiveAlt(IntPtr hwnd);
+        [PreserveSig] void MarkFullscreenWindow(IntPtr hwnd, [MarshalAs(UnmanagedType.Bool)] bool fFullscreen);
+        [PreserveSig] void SetProgressValue(IntPtr hwnd, ulong ullCompleted, ulong ullTotal);
+        [PreserveSig] void SetProgressState(IntPtr hwnd, int tbpFlags);
+    }
 
-    public static void SetWindowIcons(IntPtr hWnd, IntPtr hBig, IntPtr hSmall) {
+    [ComImport]
+    [Guid("56FDF344-FD6D-11d0-958A-006097C9A090")]
+    [ClassInterface(ClassInterfaceType.None)]
+    private class TaskbarListClass { }
+
+    private static ITaskbarList3 _taskbar;
+
+    private static ITaskbarList3 GetTaskbar() {
+        if (_taskbar == null) {
+            _taskbar = (ITaskbarList3)new TaskbarListClass();
+            _taskbar.HrInit();
+        }
+        return _taskbar;
+    }
+
+    public static void SetTaskbarProgress(IntPtr hWnd, string state, int percent) {
         if (hWnd == IntPtr.Zero) return;
-        IntPtr res;
-        // WM_SETICON = 0x0080, ICON_BIG = 1, ICON_SMALL = 0, SMTO_ABORTIFHUNG = 0x0002
-        SendMessageTimeout(hWnd, 0x0080, (IntPtr)1, hBig, 0x0002, 500, out res);
-        SendMessageTimeout(hWnd, 0x0080, (IntPtr)0, hSmall, 0x0002, 500, out res);
+        try {
+            ITaskbarList3 tb = GetTaskbar();
+            if (state == "processing") {
+                int p = Math.Max(1, Math.Min(100, percent));
+                tb.SetProgressState(hWnd, 2); // TBPF_NORMAL (green)
+                tb.SetProgressValue(hWnd, (ulong)p, 100UL);
+            } else if (state == "paused") {
+                int p = Math.Max(1, Math.Min(100, percent));
+                tb.SetProgressState(hWnd, 8); // TBPF_PAUSED (amber)
+                tb.SetProgressValue(hWnd, (ulong)p, 100UL);
+            } else if (state == "error") {
+                tb.SetProgressState(hWnd, 4); // TBPF_ERROR (red)
+                tb.SetProgressValue(hWnd, 100UL, 100UL);
+            } else {
+                tb.SetProgressState(hWnd, 0); // TBPF_NOPROGRESS
+            }
+        } catch {}
     }
 
     public static IntPtr FindDashboardWindow() {
@@ -356,28 +393,12 @@ function Set-DashboardWindowIconState([string]$state, [double]$percent) {
             $script:lastWinIconKey = ""
             return
         }
-        $isActive = ($state -eq "processing") -or ($state -eq "paused")
-        $bucket = if ($isActive) { [int]([math]::Round($percent / 2.0) * 2) } else { -1 }
-        $key = "$($hWnd.ToInt64()):$(if ($isActive) { $state } else { 'idle' }):$bucket"
+        $pctInt = [int][math]::Round([math]::Max(0.0, [math]::Min(100.0, $percent)))
+        $key = "$($hWnd.ToInt64()):$($state):$pctInt"
         if ($key -eq $script:lastWinIconKey) { return }
         $script:lastWinIconKey = $key
 
-        $bigRes = New-ProgressIcon 64 $state $percent
-        $smallRes = New-ProgressIcon 32 $state $percent
-        [TrayNativeHelper]::SetWindowIcons($hWnd, $bigRes.Handle, $smallRes.Handle)
-
-        $oldBig = $script:winBigHIcon
-        $oldSmall = $script:winSmallHIcon
-        $script:winBigHIcon = $bigRes.Handle
-        $script:winSmallHIcon = $smallRes.Handle
-        try { $bigRes.Icon.Dispose() } catch {}
-        try { $smallRes.Icon.Dispose() } catch {}
-        if ($oldBig -ne [IntPtr]::Zero) {
-            try { [TrayNativeHelper]::DestroyIcon($oldBig) | Out-Null } catch {}
-        }
-        if ($oldSmall -ne [IntPtr]::Zero) {
-            try { [TrayNativeHelper]::DestroyIcon($oldSmall) | Out-Null } catch {}
-        }
+        [TrayNativeHelper]::SetTaskbarProgress($hWnd, $state, $pctInt)
     } catch {}
 }
 
