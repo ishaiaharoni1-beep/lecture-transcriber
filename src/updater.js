@@ -44,15 +44,22 @@ export async function checkForUpdates({ appDir, githubRepo, githubToken = '' }) 
   }
 
   const local = readLocalVersion(appDir);
-  const res = await fetch(`https://api.github.com/repos/${githubRepo}/commits/main`, {
-    headers: buildGithubHeaders(githubToken),
-  });
+  const headers = buildGithubHeaders(githubToken);
+  const repoRes = await fetch(`https://api.github.com/repos/${githubRepo}`, { headers });
 
-  if (!res.ok) {
-    const hint = res.status === 404
+  if (!repoRes.ok) {
+    const hint = repoRes.status === 404
       ? 'המאגר לא נמצא או שהוא פרטי (אם המאגר פרטי, נדרש GITHUB_TOKEN).'
-      : `שגיאת GitHub HTTP ${res.status}`;
+      : `שגיאת GitHub HTTP ${repoRes.status}`;
     throw new Error(hint);
+  }
+
+  const repoData = await repoRes.json();
+  const branch = repoData.default_branch || 'main';
+
+  const res = await fetch(`https://api.github.com/repos/${githubRepo}/commits/${branch}`, { headers });
+  if (!res.ok) {
+    throw new Error(`שגיאת GitHub HTTP ${res.status}`);
   }
 
   const data = await res.json();
@@ -64,6 +71,7 @@ export async function checkForUpdates({ appDir, githubRepo, githubToken = '' }) 
   return {
     configured: true,
     repo: githubRepo,
+    branch,
     localVersion: local.version,
     localCommit: local.commit ? local.commit.slice(0, 7) : 'לא ידוע',
     remoteCommit: remoteCommit.slice(0, 7),
@@ -102,8 +110,9 @@ export async function applyUpdate({ appDir, githubRepo, githubToken = '', logger
   const extractDir = path.join(tempDir, 'extracted');
 
   try {
-    logger?.info(`Downloading latest version from GitHub (${githubRepo})...`);
-    const res = await fetch(`https://api.github.com/repos/${githubRepo}/zipball/main`, {
+    const branch = check.branch || 'main';
+    logger?.info(`Downloading latest version from GitHub (${githubRepo}@${branch})...`);
+    const res = await fetch(`https://api.github.com/repos/${githubRepo}/zipball/${branch}`, {
       headers: buildGithubHeaders(githubToken),
       redirect: 'follow',
     });
