@@ -223,12 +223,32 @@ export function isRetryableError(err) {
   if (/API_KEY_INVALID|INVALID_ARGUMENT|PERMISSION_DENIED|NOT_FOUND/i.test(msg)) {
     return false;
   }
+  // Daily quota exhaustion (e.g. "limit: 300 requests per day ... Please retry in 11h") will not recover in seconds
+  if (/requests per day|daily limit|retry in \d+h/i.test(msg)) {
+    return false;
+  }
   return true;
+}
+
+async function sleepCancellable(ms, jobControl) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    jobControl?.checkCancelled?.();
+    await jobControl?.waitIfPaused?.();
+    jobControl?.checkCancelled?.();
+    const step = Math.min(250, Math.max(10, deadline - Date.now()));
+    await new Promise((resolve) => setTimeout(resolve, step));
+  }
+  jobControl?.checkCancelled?.();
+  await jobControl?.waitIfPaused?.();
+  jobControl?.checkCancelled?.();
 }
 
 async function withRetry(fn, { retries = 5, baseDelayMs = 4000, maxDelayMs = 30000, logger = null, label = 'operation', jobControl = null } = {}) {
   let lastError;
   for (let attempt = 1; attempt <= retries; attempt++) {
+    jobControl?.checkCancelled?.();
+    await jobControl?.waitIfPaused?.();
     jobControl?.checkCancelled?.();
     try {
       return await fn();
@@ -238,10 +258,12 @@ async function withRetry(fn, { retries = 5, baseDelayMs = 4000, maxDelayMs = 300
         throw err;
       }
       if (attempt < retries) {
+        jobControl?.checkCancelled?.();
+        await jobControl?.waitIfPaused?.();
+        jobControl?.checkCancelled?.();
         const delay = Math.min(maxDelayMs, baseDelayMs * Math.pow(2, attempt - 1));
         logger?.warn(`${label} failed (attempt ${attempt}/${retries}): ${err.message}. Retrying in ${delay}ms...`);
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        jobControl?.checkCancelled?.();
+        await sleepCancellable(delay, jobControl);
       }
     }
   }
