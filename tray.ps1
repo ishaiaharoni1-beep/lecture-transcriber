@@ -65,6 +65,14 @@ public static class TrayNativeHelper {
         [PreserveSig] void MarkFullscreenWindow(IntPtr hwnd, [MarshalAs(UnmanagedType.Bool)] bool fFullscreen);
         [PreserveSig] void SetProgressValue(IntPtr hwnd, ulong ullCompleted, ulong ullTotal);
         [PreserveSig] void SetProgressState(IntPtr hwnd, int tbpFlags);
+        [PreserveSig] void RegisterTab(IntPtr hwndTab, IntPtr hwndMDI);
+        [PreserveSig] void UnregisterTab(IntPtr hwndTab);
+        [PreserveSig] void SetTabOrder(IntPtr hwndTab, IntPtr hwndInsertBefore);
+        [PreserveSig] void SetTabActive(IntPtr hwndTab, IntPtr hwndMDI, uint dwReserved);
+        [PreserveSig] void ThumbBarAddButtons(IntPtr hwnd, uint cButtons, IntPtr pButtons);
+        [PreserveSig] void ThumbBarUpdateButtons(IntPtr hwnd, uint cButtons, IntPtr pButtons);
+        [PreserveSig] void ThumbBarSetImageList(IntPtr hwnd, IntPtr himl);
+        [PreserveSig] void SetOverlayIcon(IntPtr hwnd, IntPtr hIcon, [MarshalAs(UnmanagedType.LPWStr)] string pszDescription);
     }
 
     [ComImport]
@@ -82,24 +90,12 @@ public static class TrayNativeHelper {
         return _taskbar;
     }
 
-    public static void SetTaskbarProgress(IntPtr hWnd, string state, int percent) {
+    public static void SetTaskbarOverlay(IntPtr hWnd, IntPtr hOverlayIcon, string description) {
         if (hWnd == IntPtr.Zero) return;
         try {
             ITaskbarList3 tb = GetTaskbar();
-            if (state == "processing") {
-                int p = Math.Max(1, Math.Min(100, percent));
-                tb.SetProgressState(hWnd, 2); // TBPF_NORMAL (green)
-                tb.SetProgressValue(hWnd, (ulong)p, 100UL);
-            } else if (state == "paused") {
-                int p = Math.Max(1, Math.Min(100, percent));
-                tb.SetProgressState(hWnd, 8); // TBPF_PAUSED (amber)
-                tb.SetProgressValue(hWnd, (ulong)p, 100UL);
-            } else if (state == "error") {
-                tb.SetProgressState(hWnd, 4); // TBPF_ERROR (red)
-                tb.SetProgressValue(hWnd, 100UL, 100UL);
-            } else {
-                tb.SetProgressState(hWnd, 0); // TBPF_NOPROGRESS
-            }
+            tb.SetProgressState(hWnd, 0); // Always clear native bar (avoids awkward vertical bar)
+            tb.SetOverlayIcon(hWnd, hOverlayIcon, description);
         } catch {}
     }
 
@@ -386,6 +382,43 @@ function Set-TrayIconState([string]$state, [double]$percent) {
     }
 }
 
+function New-OverlayRingIcon([string]$state, [double]$percent) {
+    $bmp = New-Object System.Drawing.Bitmap(16, 16)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    $g.Clear([System.Drawing.Color]::Transparent)
+
+    # Dark circular badge background for high contrast over the blue app icon
+    $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(240, 24, 24, 27))
+    $g.FillEllipse($bgBrush, 0.5, 0.5, 15.0, 15.0)
+    $bgBrush.Dispose()
+
+    # Subtle track ring
+    $trackPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(140, 161, 161, 170), 2.4)
+    $g.DrawEllipse($trackPen, 2.5, 2.5, 11.0, 11.0)
+    $trackPen.Dispose()
+
+    # Vivid progress arc (green while transcribing, amber while paused)
+    $clamped = [math]::Max(4.0, [math]::Min(100.0, $percent))
+    $arcColor = if ($state -eq "paused") {
+        [System.Drawing.Color]::FromArgb(255, 245, 158, 11)
+    } else {
+        [System.Drawing.Color]::FromArgb(255, 34, 197, 94)
+    }
+    $arcPen = New-Object System.Drawing.Pen($arcColor, 2.6)
+    $arcPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $arcPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $sweep = [float](360.0 * ($clamped / 100.0))
+    $g.DrawArc($arcPen, 2.5, 2.5, 11.0, 11.0, -90.0, $sweep)
+    $arcPen.Dispose()
+
+    $g.Dispose()
+    $hIcon = $bmp.GetHicon()
+    $bmp.Dispose()
+    return $hIcon
+}
+
 function Set-DashboardWindowIconState([string]$state, [double]$percent) {
     try {
         $hWnd = [TrayNativeHelper]::FindDashboardWindow()
@@ -393,12 +426,21 @@ function Set-DashboardWindowIconState([string]$state, [double]$percent) {
             $script:lastWinIconKey = ""
             return
         }
-        $pctInt = [int][math]::Round([math]::Max(0.0, [math]::Min(100.0, $percent)))
-        $key = "$($hWnd.ToInt64()):$($state):$pctInt"
+        $isActive = ($state -eq "processing") -or ($state -eq "paused")
+        $bucket = if ($isActive) { [int]([math]::Round($percent / 5.0) * 5) } else { -1 }
+        $key = "$($hWnd.ToInt64()):$(if ($isActive) { $state } else { 'idle' }):$bucket"
         if ($key -eq $script:lastWinIconKey) { return }
         $script:lastWinIconKey = $key
 
-        [TrayNativeHelper]::SetTaskbarProgress($hWnd, $state, $pctInt)
+        if ($isActive) {
+            $hOverlay = New-OverlayRingIcon $state $percent
+            $desc = if ($state -eq "paused") { "Paused ($bucket%)" } else { "Transcribing ($bucket%)" }
+            [TrayNativeHelper]::SetTaskbarOverlay($hWnd, $hOverlay, $desc)
+            # Explorer copies the overlay icon internally, so destroy immediately to prevent GDI leaks
+            try { [TrayNativeHelper]::DestroyIcon($hOverlay) | Out-Null } catch {}
+        } else {
+            [TrayNativeHelper]::SetTaskbarOverlay($hWnd, [IntPtr]::Zero, "")
+        }
     } catch {}
 }
 
