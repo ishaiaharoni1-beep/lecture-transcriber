@@ -28,6 +28,7 @@ $ui = if ($isHebrew) {
         OpenDash     = "פתח לוח בקרה (סטטוס חי)"
         Settings     = "הגדרות (מפתח API, מודלים ותיקייה)"
         OpenFolder   = "פתח תיקיית מעקב"
+        ExportPdf    = "ייצא תמלול ל-PDF..."
         CheckUpdates = "בדוק עדכונים"
         Restart      = "הפעל מחדש שירות"
         Exit         = "יציאה"
@@ -48,6 +49,7 @@ $ui = if ($isHebrew) {
         OpenDash     = "Open Dashboard (Live Status)"
         Settings     = "Settings (API Key, Models & Folder)"
         OpenFolder   = "Open Watch Folder"
+        ExportPdf    = "Export Transcript to PDF..."
         CheckUpdates = "Check for Updates"
         Restart      = "Restart Service"
         Exit         = "Exit"
@@ -207,6 +209,11 @@ $itemFolder.Add_Click({
     }
 })
 
+$itemExportPdf = New-Object System.Windows.Forms.ToolStripMenuItem($ui.ExportPdf)
+$itemExportPdf.Add_Click({
+    Start-Process -FilePath "wscript.exe" -ArgumentList @((Join-Path $scriptDir 'export_pdf.vbs'))
+})
+
 $itemUpdates = New-Object System.Windows.Forms.ToolStripMenuItem($ui.CheckUpdates)
 $itemUpdates.Add_Click({
     try {
@@ -256,6 +263,7 @@ $itemExit.Add_Click({
 $null = $menu.Items.Add($itemOpen)
 $null = $menu.Items.Add($itemSettings)
 $null = $menu.Items.Add($itemFolder)
+$null = $menu.Items.Add($itemExportPdf)
 $null = $menu.Items.Add($itemUpdates)
 $null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $null = $menu.Items.Add($itemRestart)

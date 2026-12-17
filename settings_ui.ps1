@@ -32,7 +32,7 @@ if (-not (Test-Path $envFile) -and (Test-Path $exampleFile)) {
     Copy-Item $exampleFile $envFile
 }
 
-$appVersion = "1.3.0"
+$appVersion = "1.4.0"
 if (Test-Path $pkgFile) {
     try {
         $pkgObj = Get-Content -Raw -Encoding UTF8 $pkgFile | ConvertFrom-Json
@@ -870,6 +870,14 @@ $BtnSave.Add_Click({
             $s.IconLocation = "shell32.dll,168"
             $s.Description = "Launch Automatic Lecture Transcriber"
             $s.Save()
+
+            $p = $ws.CreateShortcut((Join-Path $newDir "Export Transcript to PDF.lnk"))
+            $p.TargetPath = "wscript.exe"
+            $p.Arguments = "`"$(Join-Path $scriptDir 'export_pdf.vbs')`""
+            $p.WorkingDirectory = $scriptDir
+            $p.IconLocation = "shell32.dll,70"
+            $p.Description = "Convert Markdown lecture transcripts to clean PDF"
+            $p.Save()
         } catch {}
     }
 

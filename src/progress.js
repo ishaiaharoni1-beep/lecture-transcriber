@@ -12,8 +12,24 @@ export function renderProgressBar(percent, width = 24) {
 
 export function formatElapsed(ms) {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
-  const m = Math.floor(totalSec / 60);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
   const s = totalSec % 60;
+  if (h > 0) {
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export function formatEta(ms) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return null;
+  const totalSec = Math.max(1, Math.ceil(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) {
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
@@ -88,6 +104,12 @@ export class ProgressTracker {
     this.stage = 'Idle – waiting for new recordings';
     this.detail = '';
     this.startedAt = null;
+    this.phase = null;
+    this.totalChunks = 0;
+    this.chunksCompleted = 0;
+    this.transcriptionStartedAt = null;
+    this.lastChunkProgressAt = null;
+    this.phaseStartedAt = null;
     this.queue = [];
     this.currentUsage = createEmptyUsage();
     this.totalUsage = createEmptyUsage();
@@ -189,9 +211,61 @@ export class ProgressTracker {
     }
   }
 
+  _resetJobTimings() {
+    this.phase = null;
+    this.totalChunks = 0;
+    this.chunksCompleted = 0;
+    this.transcriptionStartedAt = null;
+    this.lastChunkProgressAt = null;
+    this.phaseStartedAt = null;
+  }
+
+  getEstimatedRemainingMs(now = Date.now()) {
+    if (this.state !== 'processing' || !this.startedAt) return null;
+
+    // Finalization / saving / trash step
+    if (this.phase === 'saving' || this.percent >= 95) {
+      return 2000;
+    }
+
+    // Summary generation step
+    if (this.phase === 'summarizing' || this.percent >= 85) {
+      const inPhase = Math.max(0, now - (this.phaseStartedAt || now));
+      return Math.max(3000, 15_000 - inPhase);
+    }
+
+    // Chunk-aware transcription ETA (far more accurate than raw percent linear extrapolation)
+    if (this.totalChunks > 0 && this.transcriptionStartedAt) {
+      const summaryTailMs = 15_000;
+      if (this.chunksCompleted >= 0.5 && this.lastChunkProgressAt) {
+        const measuredElapsed = Math.max(1000, this.lastChunkProgressAt - this.transcriptionStartedAt);
+        const msPerChunk = measuredElapsed / this.chunksCompleted;
+        const remainingChunks = Math.max(0, this.totalChunks - this.chunksCompleted);
+        const sinceCheckpoint = Math.max(0, now - this.lastChunkProgressAt);
+        const activeChunkCredit = Math.min(sinceCheckpoint, msPerChunk * 0.85);
+        const remainingTranscriptionMs = Math.max(0, remainingChunks * msPerChunk - activeChunkCredit);
+        return Math.max(5000, Math.round(remainingTranscriptionMs + summaryTailMs));
+      }
+
+      // First chunk still in progress: provide a conservative initial estimate that ticks down live
+      const defaultChunkMs = 35_000;
+      const elapsedInTranscription = Math.max(0, now - this.transcriptionStartedAt);
+      return Math.max(15_000, Math.round(this.totalChunks * defaultChunkMs + summaryTailMs - elapsedInTranscription));
+    }
+
+    // Generic fallback when percentage is updated without chunk counts
+    if (this.percent >= 5 && this.percent < 100) {
+      const elapsed = Math.max(1000, now - this.startedAt);
+      return Math.max(1000, Math.round(elapsed * ((100 - this.percent) / this.percent)));
+    }
+
+    return null;
+  }
+
   startFile(fileName, queueFileNames = []) {
     this.state = 'processing';
     this.startedAt = Date.now();
+    this._resetJobTimings();
     this.currentFile = fileName;
     this.lastError = null;
     this.currentUsage = createEmptyUsage();
@@ -200,19 +274,48 @@ export class ProgressTracker {
     notifyDesktop('Lecture Transcription Started', `Processing: ${fileName}`, this.enableNotifications);
   }
 
-  update({ percent, stage, detail = '', usage = null, queue = null }) {
+  update({
+    percent,
+    stage,
+    detail = '',
+    usage = null,
+    queue = null,
+    phase = null,
+    totalChunks = null,
+    chunksCompleted = null,
+  }) {
+    const now = Date.now();
     if (typeof percent === 'number') this.percent = percent;
     if (stage) this.stage = stage;
     this.detail = detail || '';
     if (usage) this.currentUsage = { ...usage };
     if (Array.isArray(queue)) this.queue = [...queue];
-    this.updatedAt = new Date().toISOString();
+
+    if (typeof totalChunks === 'number' && totalChunks > 0) {
+      this.totalChunks = totalChunks;
+    }
+    if (phase && phase !== this.phase) {
+      this.phase = phase;
+      this.phaseStartedAt = now;
+      if ((phase === 'transcribing' || phase === 'polishing') && !this.transcriptionStartedAt) {
+        this.transcriptionStartedAt = now;
+      }
+    }
+    if (typeof chunksCompleted === 'number' && chunksCompleted > this.chunksCompleted) {
+      if (!this.transcriptionStartedAt) this.transcriptionStartedAt = this.startedAt || now;
+      this.chunksCompleted = chunksCompleted;
+      this.lastChunkProgressAt = now;
+    }
+    this.updatedAt = new Date(now).toISOString();
 
     const bar = renderProgressBar(this.percent);
-    const elapsed = this.startedAt ? formatElapsed(Date.now() - this.startedAt) : '00:00';
+    const elapsed = this.startedAt ? formatElapsed(now - this.startedAt) : '00:00';
+    const etaMs = this.getEstimatedRemainingMs(now);
+    const etaLabel = etaMs !== null ? formatEta(etaMs) : null;
     const fileLabel = this.currentFile || '';
     const extra = this.detail ? ` (${this.detail})` : '';
-    const line = `${bar} | ${fileLabel} | ${this.stage}${extra} | Elapsed: ${elapsed}`;
+    const etaSuffix = etaLabel ? ` | ETA: ~${etaLabel}` : '';
+    const line = `${bar} | ${fileLabel} | ${this.stage}${extra} | Elapsed: ${elapsed}${etaSuffix}`;
 
     this.logger?.info(`PROGRESS ${line}`);
     this._setTerminalTitle(`${Math.round(this.percent)}% - ${fileLabel} | Lecture Transcriber`);
@@ -221,13 +324,14 @@ export class ProgressTracker {
       `============================================`,
       `  Automatic Lecture Transcriber Status`,
       `============================================`,
-      `Current file: ${fileLabel}`,
-      `Progress:     ${bar}`,
-      `Stage:        ${this.stage}${extra}`,
-      `Elapsed:      ${elapsed}`,
-      `Queued:       ${this.queue.length}`,
-      `Tokens so far: ${this.currentUsage.totalTokens.toLocaleString('en-US')} (in: ${this.currentUsage.totalInputTokens.toLocaleString('en-US')}, out: ${this.currentUsage.totalOutputTokens.toLocaleString('en-US')})`,
-      `Last updated: ${new Date().toISOString()}`,
+      `Current file:   ${fileLabel}`,
+      `Progress:       ${bar}`,
+      `Stage:          ${this.stage}${extra}`,
+      `Elapsed:        ${elapsed}`,
+      `Est. remaining: ${etaLabel ? `~${etaLabel}` : 'Calculating...'}`,
+      `Queued:         ${this.queue.length}`,
+      `Tokens so far:  ${this.currentUsage.totalTokens.toLocaleString('en-US')} (in: ${this.currentUsage.totalInputTokens.toLocaleString('en-US')}, out: ${this.currentUsage.totalOutputTokens.toLocaleString('en-US')})`,
+      `Last updated:   ${new Date(now).toISOString()}`,
       `============================================`,
       ``,
     ].join('\n');
@@ -280,6 +384,7 @@ export class ProgressTracker {
     this.stage = 'Idle – waiting for new recordings';
     this.detail = '';
     this.startedAt = null;
+    this._resetJobTimings();
     this.currentUsage = createEmptyUsage();
     this.updatedAt = new Date().toISOString();
   }
@@ -318,10 +423,13 @@ export class ProgressTracker {
     this.lastError = { fileName, message: errorMessage, at: new Date().toISOString() };
     this.currentFile = null;
     this.startedAt = null;
+    this._resetJobTimings();
     this.updatedAt = new Date().toISOString();
   }
 
   getSnapshot() {
+    const now = Date.now();
+    const etaMs = this.getEstimatedRemainingMs(now);
     return {
       state: this.state,
       watchDir: this.watchDir,
@@ -329,7 +437,9 @@ export class ProgressTracker {
       percent: this.percent,
       stage: this.stage,
       detail: this.detail,
-      elapsed: this.startedAt ? formatElapsed(Date.now() - this.startedAt) : '00:00',
+      elapsed: this.startedAt ? formatElapsed(now - this.startedAt) : '00:00',
+      etaSeconds: etaMs !== null ? Math.ceil(etaMs / 1000) : null,
+      eta: etaMs !== null ? formatEta(etaMs) : null,
       queue: this.queue,
       currentUsage: this.currentUsage,
       totalUsage: this.totalUsage,

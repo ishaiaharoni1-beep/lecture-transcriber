@@ -529,6 +529,10 @@ export class GeminiTranscriber {
         stage: `Transcribing chunk ${chunk.index} of ${total}`,
         detail: range,
         usage: { ...usage },
+        phase: 'transcribing',
+        chunkIndex: chunk.index,
+        totalChunks: total,
+        chunksCompleted: i,
       });
 
       const result = await this.transcribeChunk(chunk, total);
@@ -545,6 +549,10 @@ export class GeminiTranscriber {
           stage: `Polishing speaker turns for chunk ${chunk.index} of ${total}`,
           detail: range,
           usage: { ...usage },
+          phase: 'polishing',
+          chunkIndex: chunk.index,
+          totalChunks: total,
+          chunksCompleted: i + 0.65,
         });
         const polished = await this.polishDiarizedChunk(finalChunkText, chunk.index);
         finalChunkText = polished.text;
@@ -567,6 +575,10 @@ export class GeminiTranscriber {
         stage: `Completed chunk ${chunk.index} of ${total}`,
         detail: range,
         usage: { ...usage },
+        phase: 'transcribing',
+        chunkIndex: chunk.index,
+        totalChunks: total,
+        chunksCompleted: i + 1,
       });
     }
 
@@ -587,6 +599,9 @@ export class GeminiTranscriber {
       percent: 85,
       stage: 'Generating structured summary...',
       usage: { ...usage },
+      phase: 'summarizing',
+      totalChunks: total,
+      chunksCompleted: total,
     });
 
     const summaryResult = await this.summarizeTranscript(lectureTitle, combinedTranscript);
@@ -600,6 +615,9 @@ export class GeminiTranscriber {
       percent: 95,
       stage: 'Saving Markdown file...',
       usage: { ...usage },
+      phase: 'saving',
+      totalChunks: total,
+      chunksCompleted: total,
     });
 
     const markdown = buildLectureMarkdown({

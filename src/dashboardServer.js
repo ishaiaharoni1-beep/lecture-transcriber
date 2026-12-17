@@ -216,7 +216,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     <section class="card">
       <h2>
         <span data-i18n="currentJob">Current Job (Video &amp; Audio)</span>
-        <span class="muted" id="elapsedText"></span>
+        <span style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; font-size:0.88rem; font-weight:600;">
+          <span class="muted" id="elapsedText"></span>
+          <span id="etaText" style="color: var(--accent);"></span>
+        </span>
       </h2>
       <div id="currentFileLabel" style="font-size: 1.05rem; font-weight: 600;">No active file</div>
       <div class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
@@ -422,6 +425,8 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         statusStopped: 'Service stopped (click "Start Transcriber" to resume)',
         idleCountdown: (m) => 'Auto-stop in ' + m + 'm idle',
         elapsedPrefix: 'Elapsed: ',
+        etaPrefix: 'Est. remaining: ~',
+        etaCalculating: 'Estimating time left...',
         doneBadge: 'Done ✓',
         errBadge: 'Error ✗',
         savedOk: 'Settings saved and applied! ("Start Transcriber" shortcut updated in watch folder)',
@@ -485,6 +490,8 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         statusStopped: 'השירות כבוי כרגע (לחץ על "Start Transcriber" להפעלה מחדש)',
         idleCountdown: (m) => 'כיבוי אוטומטי בעוד ' + m + ' דק\\' ללא קבצים',
         elapsedPrefix: 'זמן שעבר: ',
+        etaPrefix: 'זמן משוער לסיום: ~',
+        etaCalculating: 'מחשב זמן לסיום...',
         doneBadge: 'הושלם ✓',
         errBadge: 'שגיאה ✗',
         savedOk: 'ההגדרות נשמרו והוחלו בהצלחה! (קיצור הדרך בתיקייה עודכן)',
@@ -707,6 +714,9 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         document.getElementById('percentText').textContent = (d.state === 'processing' ? Math.round(d.percent) : 0) + '%';
         document.getElementById('stageText').textContent = d.detail ? (d.stage + ' (' + d.detail + ')') : d.stage;
         document.getElementById('elapsedText').textContent = d.state === 'processing' ? (tr.elapsedPrefix + d.elapsed) : '';
+        document.getElementById('etaText').textContent = d.state === 'processing'
+          ? (d.eta ? (tr.etaPrefix + d.eta) : tr.etaCalculating)
+          : '';
 
         const errBox = document.getElementById('errorBox');
         if (d.lastError && d.state === 'error') {

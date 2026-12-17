@@ -33,12 +33,17 @@ async function ensureLaunchShortcutInWatchDir(watchDir, logger) {
     try {
       const cmdPath = path.join(watchDir, 'Start Transcriber.command');
       const macStart = path.join(APP_DIR, 'mac_start.command');
-      const safeShellSingleQuoted = macStart.replace(/'/g, "'\\''");
-      const content = `#!/bin/bash\n'${safeShellSingleQuoted}'\n`;
-      fs.writeFileSync(cmdPath, content, { encoding: 'utf8', mode: 0o755 });
-      logger?.info(`Launch shortcut ready in watch folder: ${cmdPath}`);
+      const safeStart = macStart.replace(/'/g, "'\\''");
+      fs.writeFileSync(cmdPath, `#!/bin/bash\n'${safeStart}'\n`, { encoding: 'utf8', mode: 0o755 });
+
+      const pdfCmdPath = path.join(watchDir, 'Export Transcript to PDF.command');
+      const macPdf = path.join(APP_DIR, 'mac_export_pdf.command');
+      const safePdf = macPdf.replace(/'/g, "'\\''");
+      fs.writeFileSync(pdfCmdPath, `#!/bin/bash\n'${safePdf}'\n`, { encoding: 'utf8', mode: 0o755 });
+
+      logger?.info(`Watch-folder shortcuts ready: ${cmdPath}, ${pdfCmdPath}`);
     } catch (err) {
-      logger?.warn(`Could not create macOS launch shortcut in watch folder: ${err.message}`);
+      logger?.warn(`Could not create macOS shortcuts in watch folder: ${err.message}`);
     }
     return;
   }
@@ -46,6 +51,8 @@ async function ensureLaunchShortcutInWatchDir(watchDir, logger) {
   try {
     const shortcutPath = path.join(watchDir, 'Start Transcriber.lnk');
     const vbsPath = path.join(APP_DIR, 'start_tray.vbs');
+    const pdfShortcutPath = path.join(watchDir, 'Export Transcript to PDF.lnk');
+    const pdfVbsPath = path.join(APP_DIR, 'export_pdf.vbs');
 
     // Static script reads paths from environment variables — immune to quote/Unicode injection
     const ps = [
@@ -57,6 +64,13 @@ async function ensureLaunchShortcutInWatchDir(watchDir, logger) {
       "$s.IconLocation = 'shell32.dll,168';",
       "$s.Description = 'Launch Automatic Lecture Transcriber and Dashboard';",
       '$s.Save();',
+      '$p = $ws.CreateShortcut($env:LT_PDF_SHORTCUT_PATH);',
+      "$p.TargetPath = 'wscript.exe';",
+      '$p.Arguments = \'"\' + $env:LT_PDF_VBS_PATH + \'"\';',
+      '$p.WorkingDirectory = $env:LT_APP_DIR;',
+      "$p.IconLocation = 'shell32.dll,70';",
+      "$p.Description = 'Convert Markdown lecture transcripts to clean PDF';",
+      '$p.Save();',
     ].join(' ');
 
     await execFileAsync('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], {
@@ -64,12 +78,14 @@ async function ensureLaunchShortcutInWatchDir(watchDir, logger) {
         ...process.env,
         LT_SHORTCUT_PATH: shortcutPath,
         LT_VBS_PATH: vbsPath,
+        LT_PDF_SHORTCUT_PATH: pdfShortcutPath,
+        LT_PDF_VBS_PATH: pdfVbsPath,
         LT_APP_DIR: APP_DIR,
       },
     });
-    logger?.info(`Launch shortcut ready in watch folder: ${shortcutPath}`);
+    logger?.info(`Watch-folder shortcuts ready: ${shortcutPath}, ${pdfShortcutPath}`);
   } catch (err) {
-    logger?.warn(`Could not create launch shortcut in watch folder: ${err.message}`);
+    logger?.warn(`Could not create shortcuts in watch folder: ${err.message}`);
   }
 }
 
