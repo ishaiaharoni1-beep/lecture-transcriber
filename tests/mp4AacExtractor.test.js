@@ -106,7 +106,7 @@ function buildMinimalMp4WithAac(sampleCount = 6, sampleDelta = 48000 * 30) {
 test('extractMp4AacChunks splits MP4 AAC audio into valid ADTS chunks', () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp4-test-'));
   try {
-    const mp4Path = path.join(tempDir, 'שיעור 1.mp4');
+    const mp4Path = path.join(tempDir, 'lecture_01.mp4');
     const outDir = path.join(tempDir, 'chunks');
     // 6 samples * 30s = 180s (3 minutes) -> with chunkMinutes=1 should produce 3 chunks
     fs.writeFileSync(mp4Path, buildMinimalMp4WithAac(6, 48000 * 30));

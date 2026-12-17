@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GeminiTranscriber, formatTimestamp, buildLectureMarkdown } from '../src/transcriber.js';
+import { GeminiTranscriber, formatTimestamp, buildLectureMarkdown, formatDiarizedInteraction } from '../src/transcriber.js';
 
 test('formatTimestamp formats mm:ss and hh:mm:ss correctly', () => {
   assert.equal(formatTimestamp(0), '00:00');
@@ -33,12 +33,12 @@ test('GeminiTranscriber uses gemini-transcribe-1 via Interactions API, tracks to
         interactionCalls.push(params);
         if (interactionCalls.length === 1) {
           return {
-            outputs: [{ type: 'text', text: 'שלום לכולם, היום נלמד על שיווי משקל נאש.' }],
+            outputs: [{ type: 'text', text: 'Welcome everyone, today we will study Nash equilibrium.' }],
             usage: { total_input_tokens: 15000, total_output_tokens: 1200 },
           };
         }
         return {
-          output_text: 'כעת נוכיח את משפט צרמלו.',
+          output_text: 'Now let us prove the main theorem.',
           usage: { total_input_tokens: 14000, total_output_tokens: 1100 },
         };
       },
@@ -47,7 +47,7 @@ test('GeminiTranscriber uses gemini-transcribe-1 via Interactions API, tracks to
       async generateContent(params) {
         summaryCalls.push(params);
         return {
-          text: '## תקציר ההרצאה\nההרצאה עוסקת בשיווי משקל נאש ובמשפט צרמלו.',
+          text: '## Executive Summary\nThis lecture covers Nash equilibrium and the main theorem.',
           usageMetadata: { promptTokenCount: 2500, candidatesTokenCount: 500 },
         };
       },
@@ -57,15 +57,15 @@ test('GeminiTranscriber uses gemini-transcribe-1 via Interactions API, tracks to
   const transcriber = new GeminiTranscriber({
     client: mockClient,
     transcribeModel: 'gemini-transcribe-1',
-    summaryModel: 'gemini-flash-latest',
+    summaryModel: 'gemini-3.5-flash-lite',
     transcribeMode: 'smart',
-    languageCodes: ['he-IL', 'en-US'],
-    customVocabulary: ['Nash equilibrium', 'Zermelo'],
+    languageCodes: ['en-US'],
+    customVocabulary: ['Nash equilibrium'],
   });
 
   const { markdown, usage } = await transcriber.transcribeAndSummarize({
-    lectureTitle: 'שיעור 1',
-    sourceFileName: 'שיעור 1.mp4',
+    lectureTitle: 'Lecture 1',
+    sourceFileName: 'Lecture 1.mp4',
     totalDurationSec: 1200,
     chunks: [
       { index: 1, path: '/tmp/chunk_01.aac', startSec: 0, endSec: 600, mimeType: 'audio/aac' },
@@ -78,9 +78,8 @@ test('GeminiTranscriber uses gemini-transcribe-1 via Interactions API, tracks to
   assert.equal(interactionCalls.length, 2);
   assert.equal(interactionCalls[0].model, 'gemini-transcribe-1');
   assert.equal(summaryCalls.length, 1);
-  assert.equal(summaryCalls[0].model, 'gemini-flash-latest');
+  assert.equal(summaryCalls[0].model, 'gemini-3.5-flash-lite');
 
-  // Verify exact token tracking
   assert.equal(usage.transcribeInputTokens, 29000);
   assert.equal(usage.transcribeOutputTokens, 2300);
   assert.equal(usage.summaryInputTokens, 2500);
@@ -91,33 +90,33 @@ test('GeminiTranscriber uses gemini-transcribe-1 via Interactions API, tracks to
   assert.equal(usage.apiRequests, 3);
   assert.ok(usage.estimatedCostUsd > 0);
 
-  assert.match(markdown, /# שיעור 1/);
+  assert.match(markdown, /# Lecture 1/);
   assert.match(markdown, /34,300/);
-  assert.match(markdown, /## תקציר ההרצאה/);
-  assert.match(markdown, /## תמלול מלא/);
-  assert.match(markdown, /משפט צרמלו/);
+  assert.match(markdown, /## Executive Summary/);
+  assert.match(markdown, /## Full Transcript/);
+  assert.match(markdown, /### Part 1 \(00:00 – 10:00\)/);
+  assert.match(markdown, /### Part 2 \(10:00 – 20:00\)/);
 });
 
 test('buildLectureMarkdown formats metadata and sections cleanly', () => {
   const md = buildLectureMarkdown({
-    lectureTitle: 'שיעור 2',
-    sourceFileName: 'שיעור 2.mp4',
+    lectureTitle: 'Lecture 2',
+    sourceFileName: 'Lecture 2.mp4',
     durationSec: 5535,
-    summary: '## תקציר ההרצאה\nסיכום קצר.',
-    fullTranscript: '[00:00] תמלול.',
+    summary: '## Executive Summary\nShort summary.',
+    fullTranscript: '[00:00] Transcript.',
     processedAt: new Date('2026-12-15T12:00:00Z'),
   });
 
-  assert.ok(md.includes('# שיעור 2'));
+  assert.ok(md.includes('# Lecture 2'));
   assert.ok(md.includes('01:32:15'));
   assert.ok(md.includes('2026-12-15'));
 });
 
-test('formatDiarizedInteraction groups UTF-8 Hebrew words by speaker with timestamps', async () => {
-  const { formatDiarizedInteraction } = await import('../src/transcriber.js');
-  const w1 = 'שלום לכולם';
-  const w2 = 'היום נלמד';
-  const w3 = 'יש לי שאלה';
+test('formatDiarizedInteraction groups UTF-8 words by speaker with timestamps', () => {
+  const w1 = 'Hello everyone';
+  const w2 = 'today we learn';
+  const w3 = 'I have a question';
   const fullText = `${w1} ${w2} ${w3}`;
 
   const b1Start = 0;
@@ -139,8 +138,8 @@ test('formatDiarizedInteraction groups UTF-8 Hebrew words by speaker with timest
     }],
   }, 600);
 
-  assert.match(formatted, /\*\*\[10:05\] דובר 1:\*\*\nשלום לכולם היום נלמד/);
-  assert.match(formatted, /\*\*\[10:20\] דובר 2:\*\*\nיש לי שאלה/);
+  assert.match(formatted, /\*\*\[10:05\] Speaker 1:\*\*\nHello everyone today we learn/);
+  assert.match(formatted, /\*\*\[10:20\] Speaker 2:\*\*\nI have a question/);
 });
 
 test('GeminiTranscriber diarize_smart mode requests speaker diarization and polishes output', async () => {
@@ -154,7 +153,7 @@ test('GeminiTranscriber diarize_smart mode requests speaker diarization and poli
     interactions: {
       async create(params) {
         interactionCalls.push(params);
-        const text = 'שלום לכולם';
+        const text = 'Hello everyone';
         return {
           outputs: [{
             type: 'text',
@@ -169,23 +168,23 @@ test('GeminiTranscriber diarize_smart mode requests speaker diarization and poli
       async generateContent(params) {
         modelCalls.push(params);
         if (modelCalls.length === 1) {
-          return { text: '**[00:02] מרצה:**\nשלום לכולם!', usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 50 } };
+          return { text: '**[00:02] Lecturer:**\nHello everyone!', usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 50 } };
         }
-        return { text: '## תקציר ההרצאה\nפתיחה.', usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 50 } };
+        return { text: '## Executive Summary\nOpening remarks.', usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 50 } };
       },
     },
   };
 
   const tr = new GeminiTranscriber({ client: mockClient, transcribeMode: 'diarize_smart' });
   const { markdown } = await tr.transcribeAndSummarize({
-    lectureTitle: 'שיעור דוברים',
-    sourceFileName: 'שיעור דוברים.mp4',
+    lectureTitle: 'Speaker Lecture',
+    sourceFileName: 'Speaker Lecture.mp4',
     totalDurationSec: 60,
     chunks: [{ index: 1, path: '/tmp/c1.aac', startSec: 0, endSec: 60, mimeType: 'audio/aac' }],
   });
 
   assert.equal(interactionCalls[0].generation_config.transcription_config.mode.type, 'verbatim');
   assert.equal(interactionCalls[0].generation_config.transcription_config.mode.diarization_mode, 'speaker');
-  assert.equal(modelCalls.length, 2); // 1 polish + 1 summary
-  assert.match(markdown, /\*\*\[00:02\] מרצה:\*\*/);
+  assert.equal(modelCalls.length, 2);
+  assert.match(markdown, /\*\*\[00:02\] Lecturer:\*\*/);
 });

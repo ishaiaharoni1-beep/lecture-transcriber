@@ -40,7 +40,7 @@ export function readLocalVersion(appDir) {
 
 export async function checkForUpdates({ appDir, githubRepo, githubToken = '' }) {
   if (!githubRepo) {
-    return { configured: false, message: 'לא הוגדר מאגר GitHub ב-GITHUB_REPO.' };
+    return { configured: false, message: 'No GitHub repository is configured in GITHUB_REPO.' };
   }
 
   const local = readLocalVersion(appDir);
@@ -49,8 +49,8 @@ export async function checkForUpdates({ appDir, githubRepo, githubToken = '' }) 
 
   if (!repoRes.ok) {
     const hint = repoRes.status === 404
-      ? 'המאגר לא נמצא או שהוא פרטי (אם המאגר פרטי, נדרש GITHUB_TOKEN).'
-      : `שגיאת GitHub HTTP ${repoRes.status}`;
+      ? 'Repository not found or private (if private, configure GITHUB_TOKEN).'
+      : `GitHub API error HTTP ${repoRes.status}`;
     throw new Error(hint);
   }
 
@@ -59,7 +59,7 @@ export async function checkForUpdates({ appDir, githubRepo, githubToken = '' }) 
 
   const res = await fetch(`https://api.github.com/repos/${githubRepo}/commits/${branch}`, { headers });
   if (!res.ok) {
-    throw new Error(`שגיאת GitHub HTTP ${res.status}`);
+    throw new Error(`GitHub API error HTTP ${res.status}`);
   }
 
   const data = await res.json();
@@ -73,7 +73,7 @@ export async function checkForUpdates({ appDir, githubRepo, githubToken = '' }) 
     repo: githubRepo,
     branch,
     localVersion: local.version,
-    localCommit: local.commit ? local.commit.slice(0, 7) : 'לא ידוע',
+    localCommit: local.commit ? local.commit.slice(0, 7) : 'unknown',
     remoteCommit: remoteCommit.slice(0, 7),
     remoteCommitFull: remoteCommit,
     commitMessage,

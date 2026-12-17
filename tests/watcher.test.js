@@ -8,24 +8,24 @@ import { extractAudioChunks } from '../src/mp4AacExtractor.js';
 import { processVideoFile, LectureWatcher, getOutputMarkdownPath } from '../src/watcher.js';
 
 test('isSupportedMediaFile accepts video AND audio files and ignores temp/other files', () => {
-  assert.equal(isSupportedVideoFile('שיעור 1.mp4'), true);
+  assert.equal(isSupportedVideoFile('Lecture 1.mp4'), true);
   assert.equal(isSupportedMediaFile('lecture.MKV'), true);
   assert.equal(isSupportedMediaFile('recording.mov'), true);
-  assert.equal(isSupportedMediaFile('הקלטה.mp3'), true);
-  assert.equal(isSupportedMediaFile('הקלטה.wav'), true);
-  assert.equal(isSupportedMediaFile('הקלטה.m4a'), true);
-  assert.equal(isSupportedMediaFile('הקלטה.ogg'), true);
-  assert.equal(isSupportedMediaFile('הקלטה.aac'), true);
+  assert.equal(isSupportedMediaFile('audio.mp3'), true);
+  assert.equal(isSupportedMediaFile('audio.wav'), true);
+  assert.equal(isSupportedMediaFile('audio.m4a'), true);
+  assert.equal(isSupportedMediaFile('audio.ogg'), true);
+  assert.equal(isSupportedMediaFile('audio.aac'), true);
   assert.equal(isSupportedMediaFile('video.mp4.part'), false);
   assert.equal(isSupportedMediaFile('video.crdownload'), false);
-  assert.equal(isSupportedMediaFile('שיעור 1 - תמלול.md'), false);
+  assert.equal(isSupportedMediaFile('Lecture 1 - Transcript.md'), false);
   assert.equal(isSupportedMediaFile('~$temp.mp4'), false);
 });
 
 test('extractAudioChunks passes small audio files (.mp3) directly without ffmpeg', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'audio-direct-'));
   try {
-    const mp3Path = path.join(tempDir, 'הרצאה.mp3');
+    const mp3Path = path.join(tempDir, 'lecture.mp3');
     const outDir = path.join(tempDir, 'out');
     fs.writeFileSync(mp3Path, Buffer.alloc(4096, 0xab));
 
@@ -86,13 +86,16 @@ test('updateEnvFile updates existing keys and preserves comments', () => {
 test('processVideoFile writes .md atomically and moves video to trash on success', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'watcher-ok-'));
   try {
-    const videoPath = path.join(tempDir, 'שיעור 2.mp4');
+    const videoPath = path.join(tempDir, 'Lecture 2.mp4');
     fs.writeFileSync(videoPath, Buffer.alloc(1024, 1));
 
     const trashed = [];
     const mockTranscriber = {
       async transcribeAndSummarize({ lectureTitle }) {
-        return `# ${lectureTitle}\n\n## תקציר ההרצאה\nתקציר מפורט של ההרצאה.\n\n---\n\n## תמלול מלא\n[00:00] זהו תמלול מלא של ההרצאה המוקלטת.`;
+        return {
+          markdown: `# ${lectureTitle}\n\n## Executive Summary\nDetailed summary of the lecture.\n\n---\n\n## Full Transcript\n[00:00] This is the complete transcript of the recorded lecture.`,
+          usage: null,
+        };
       },
     };
     const mockExtract = async (_v, outDir) => {
@@ -118,7 +121,7 @@ test('processVideoFile writes .md atomically and moves video to trash on success
 
     assert.equal(res.status, 'completed');
     const expectedMd = getOutputMarkdownPath(videoPath);
-    assert.equal(path.basename(expectedMd), 'שיעור 2 - תמלול.md');
+    assert.equal(path.basename(expectedMd), 'Lecture 2 - Transcript.md');
     assert.equal(fs.existsSync(expectedMd), true);
     assert.equal(fs.existsSync(`${expectedMd}.tmp`), false);
     assert.deepEqual(trashed, [videoPath]);
@@ -131,7 +134,7 @@ test('processVideoFile writes .md atomically and moves video to trash on success
 test('processVideoFile preserves video and does NOT call trash when transcription fails', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'watcher-fail-'));
   try {
-    const videoPath = path.join(tempDir, 'שיעור 3.mp4');
+    const videoPath = path.join(tempDir, 'Lecture 3.mp4');
     fs.writeFileSync(videoPath, Buffer.alloc(1024, 2));
 
     const trashed = [];
@@ -175,7 +178,10 @@ test('LectureWatcher detects newly saved video, creates .md, and trashes video',
 
   const mockTranscriber = {
     async transcribeAndSummarize({ lectureTitle }) {
-      return `# ${lectureTitle}\n\n## תקציר ההרצאה\nסיכום אוטומטי מלא של השיעור.\n\n---\n\n## תמלול מלא\n[00:00] ברוכים הבאים להרצאה בנושא תורת המשחקים.`;
+      return {
+        markdown: `# ${lectureTitle}\n\n## Executive Summary\nAutomatic summary of the lecture.\n\n---\n\n## Full Transcript\n[00:00] Welcome to today's lecture on game theory and economics.`,
+        usage: null,
+      };
     },
   };
   const mockExtract = async (_v, outDir) => {
@@ -192,6 +198,7 @@ test('LectureWatcher detects newly saved video, creates .md, and trashes video',
     watchDir: tempDir,
     stabilitySeconds: 0.1,
     pollIntervalMs: 30,
+    enableNotifications: false,
     transcriber: mockTranscriber,
     extractAudio: mockExtract,
     moveToTrash: async (p) => {
@@ -203,12 +210,10 @@ test('LectureWatcher detects newly saved video, creates .md, and trashes video',
   try {
     await watcher.start();
 
-    // Write an ignored temp file and a valid video file
     fs.writeFileSync(path.join(tempDir, 'ignored.mp4.part'), Buffer.alloc(256, 0));
-    const videoPath = path.join(tempDir, 'שיעור 4.mp4');
+    const videoPath = path.join(tempDir, 'Lecture 4.mp4');
     fs.writeFileSync(videoPath, Buffer.alloc(512, 3));
 
-    // Wait up to 3s for watcher to process
     const expectedMd = getOutputMarkdownPath(videoPath);
     const deadline = Date.now() + 3000;
     while (Date.now() < deadline && (!fs.existsSync(expectedMd) || trashed.length === 0)) {

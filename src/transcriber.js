@@ -25,7 +25,7 @@ function formatSpeakerName(rawSpeaker, speakerIndexMap) {
   if (!speakerIndexMap.has(key)) {
     speakerIndexMap.set(key, speakerIndexMap.size + 1);
   }
-  return `דובר ${speakerIndexMap.get(key)}`;
+  return `Speaker ${speakerIndexMap.get(key)}`;
 }
 
 /**
@@ -174,14 +174,14 @@ export class GeminiTranscriber {
     apiKey,
     transcribeModel = 'gemini-transcribe-1',
     summaryModel = 'gemini-3.5-flash-lite',
-    transcribeMode = 'smart',
-    languageCodes = ['he-IL', 'en-US'],
+    transcribeMode = 'diarize_smart',
+    languageCodes = [],
     customVocabulary = [],
     logger = null,
     client = null,
   }) {
     if (!client && !apiKey) {
-      throw new Error('GEMINI_API_KEY is missing. Please set it in your .env file.');
+      throw new Error('GEMINI_API_KEY is missing. Please set it in Settings or your .env file.');
     }
     this.transcribeModel = transcribeModel;
     this.summaryModel = summaryModel;
@@ -260,18 +260,18 @@ export class GeminiTranscriber {
     const startLabel = formatTimestamp(chunk.startSec);
     const endLabel = formatTimestamp(chunk.endSec);
     const diarizationHint = this._wantsDiarization()
-      ? `4. הפרד בין הדוברים השונים בצורה ברורה (**[זמן] מרצה:** / **[זמן] סטודנט:** או **דובר 1 / דובר 2**).`
-      : `4. פסק את הטקסט בצורה קריאה ומסודרת לפסקאות.`;
+      ? `4. Clearly separate speakers (e.g., **[${startLabel}] Speaker 1:** / **[${startLabel}] Speaker 2:**).`
+      : `4. Format the text into clean, readable paragraphs.`;
 
     const prompt = [
-      `אתה מתמלל מקצועי של הרצאות אקדמיות בעברית.`,
-      `זהו מקטע ${chunk.index} מתוך ${totalChunks} של ההרצאה, המתחיל בזמן ${startLabel} ומסתיים סביב ${endLabel}.`,
-      `הנחיות לתמלול:`,
-      `1. תמלל את כל הדברים שנאמרים בהקלטה במלואם ובדיוק גבוה בעברית.`,
-      `2. שמור על מונחים מקצועיים באנגלית, שמות משפטים ונוסחאות מתמטיות בצורה ברורה ומדויקת.`,
-      `3. הוסף חותמות זמן מדויקות בתחילת כל פסקה או מעבר נושא בפורמט [${startLabel}].`,
+      `You are a professional academic lecture transcriber.`,
+      `This is segment ${chunk.index} of ${totalChunks}, starting at ${startLabel} and ending around ${endLabel}.`,
+      `Instructions:`,
+      `1. Transcribe all spoken content faithfully in its original language(s).`,
+      `2. Preserve technical terms, theorem names, and mathematical notation accurately.`,
+      `3. Include timestamps starting from [${startLabel}] at paragraph or topic transitions.`,
       diarizationHint,
-      `5. אל תוסיף הקדמה או דברי סיום משלך — החזר אך ורק את התמלול של המקטע.`,
+      `5. Return only the transcript with no preamble or closing remarks.`,
     ].join('\n');
 
     const response = await withRetry(
@@ -359,12 +359,12 @@ export class GeminiTranscriber {
 
   async polishDiarizedChunk(rawDiarizedText, chunkIndex) {
     const prompt = [
-      `להלן תמלול גולמי עם חלוקה לדוברים ממקטע ${chunkIndex} של הרצאה אקדמית.`,
-      `בצע ניקוי קל בלבד (שמור על כל התוכן במלואו, אל תקצר ואל תשמיט מידע!):`,
-      `1. הסר מילות מילוי וגמגומים ("אממ", "אה", חזרות מיותרות).`,
-      `2. תקן פיסוק וקריאות.`,
-      `3. שמור על החלוקה לדוברים וחותמות הזמן, ואם ברור מההקשר מי המרצה הראשי ומי שואל שאלות – תוכל לסמן **מרצה** / **סטודנט** (או להשאיר **דובר 1 / דובר 2**).`,
-      `4. החזר אך ורק את הטקסט הנקי ללא הקדמה.`,
+      `Below is a raw speaker-diarized transcript from segment ${chunkIndex} of a recorded lecture.`,
+      `Perform light cleanup ONLY in the SAME language as the transcript (keep all substantive content intact, do not summarize or omit details):`,
+      `1. Remove filler words, stutters, and false starts.`,
+      `2. Fix punctuation and readability.`,
+      `3. Preserve timestamps and speaker separation. If clear from context, you may label the main lecturer vs. questioners (e.g., **Lecturer** / **Student**, or keep **Speaker 1** / **Speaker 2**).`,
+      `4. Return only the cleaned transcript with no preamble.`,
       ``,
       rawDiarizedText,
     ].join('\n');
@@ -379,22 +379,22 @@ export class GeminiTranscriber {
 
   async summarizeTranscript(lectureTitle, fullTranscript) {
     const prompt = [
-      `להלן תמלול מלא של ההרצאה "${lectureTitle}".`,
-      `כתוב סיכום אקדמי מסודר, ברור ומקיף בעברית בפורמט Markdown (ללא כותרת H1 ראשית, התחל ישירות מכותרות ##):`,
+      `Below is the full transcript of "${lectureTitle}".`,
+      `Write a clear, structured academic summary in the SAME primary language as the transcript, formatted in Markdown (do not include an H1 title; start directly with ## headings):`,
       ``,
-      `## תקציר ההרצאה`,
-      `(פסקה קצרה המסכמת את מטרת ההרצאה והנושאים המרכזיים)`,
+      `## Executive Summary`,
+      `(A concise paragraph summarizing the lecture's main goal and themes)`,
       ``,
-      `## נושאים מרכזיים ונקודות מפתח`,
-      `(חלוקה לתתי-כותרות ### לפי סדר הנושאים בהרצאה, עם נקודות תמציתיות וברורות)`,
+      `## Key Topics & Takeaways`,
+      `(Organized with ### subheadings in chronological order, using clear bullet points)`,
       ``,
-      `## מושגים, הגדרות ומשפטים חשובים`,
-      `(רשימת מונחים, נוסחאות או משפטים מרכזיים שהוזכרו בהרצאה, אם יש)`,
+      `## Key Concepts, Definitions & Theorems`,
+      `(List important terms, formulas, or theorems mentioned in the lecture, if any)`,
       ``,
-      `אל תמציא מידע שלא הופיע בתמלול.`,
+      `Do not invent information not present in the transcript.`,
       ``,
       `---`,
-      `תמלול ההרצאה:`,
+      `Transcript:`,
       fullTranscript,
     ].join('\n');
 
@@ -403,7 +403,7 @@ export class GeminiTranscriber {
     } catch (err) {
       this.logger?.warn(`All summary models failed (${err.message}). Preserving full transcript without summary.`);
       return {
-        text: `## תקציר ההרצאה\n\n> ⚠️ שרתי הסיכום היו בעומס זמני בעת העיבוד, ולכן נשמר התמלול המלא בלבד כדי לא לאבד את העבודה.`,
+        text: `## Summary\n\n> ⚠️ Summary models were temporarily unavailable due to high demand. The full transcript was preserved below.`,
         inputTokens: 0,
         outputTokens: 0,
       };
@@ -421,7 +421,7 @@ export class GeminiTranscriber {
       const startPercent = 15 + Math.round((i / total) * 67);
       onProgress?.({
         percent: startPercent,
-        stage: `מתמלל מקטע ${chunk.index} מתוך ${total}`,
+        stage: `Transcribing chunk ${chunk.index} of ${total}`,
         detail: range,
         usage: { ...usage },
       });
@@ -437,7 +437,7 @@ export class GeminiTranscriber {
       if (finalChunkText && this.transcribeMode === 'diarize_smart') {
         onProgress?.({
           percent: Math.min(82, startPercent + Math.round(33 / total)),
-          stage: `מנקה ומסדר דוברים למקטע ${chunk.index} מתוך ${total}`,
+          stage: `Polishing speaker turns for chunk ${chunk.index} of ${total}`,
           detail: range,
           usage: { ...usage },
         });
@@ -459,7 +459,7 @@ export class GeminiTranscriber {
       const donePercent = 15 + Math.round(((i + 1) / total) * 67);
       onProgress?.({
         percent: donePercent,
-        stage: `הושלם מקטע ${chunk.index} מתוך ${total}`,
+        stage: `Completed chunk ${chunk.index} of ${total}`,
         detail: range,
         usage: { ...usage },
       });
@@ -473,14 +473,14 @@ export class GeminiTranscriber {
       .map(({ chunk, text }) => {
         const range = `${formatTimestamp(chunk.startSec)} – ${formatTimestamp(chunk.endSec)}`;
         return total > 1
-          ? `### חלק ${chunk.index} (${range})\n\n${text}`
+          ? `### Part ${chunk.index} (${range})\n\n${text}`
           : text;
       })
       .join('\n\n---\n\n');
 
     onProgress?.({
       percent: 85,
-      stage: 'יוצר סיכום מסודר (כותרות ונקודות מפתח)...',
+      stage: 'Generating structured summary...',
       usage: { ...usage },
     });
 
@@ -493,7 +493,7 @@ export class GeminiTranscriber {
 
     onProgress?.({
       percent: 95,
-      stage: 'שומר קובץ Markdown...',
+      stage: 'Saving Markdown file...',
       usage: { ...usage },
     });
 
@@ -522,19 +522,19 @@ export function buildLectureMarkdown({
   const dateStr = processedAt.toISOString().split('T')[0];
   const durationLabel = formatTimestamp(durationSec || 0);
   const tokenNote = usage && usage.totalTokens > 0
-    ? ` | **טוקנים:** ${usage.totalTokens.toLocaleString('en-US')} (קלט: ${usage.totalInputTokens.toLocaleString('en-US')}, פלט: ${usage.totalOutputTokens.toLocaleString('en-US')})`
+    ? ` | **Tokens:** ${usage.totalTokens.toLocaleString('en-US')} (in: ${usage.totalInputTokens.toLocaleString('en-US')}, out: ${usage.totalOutputTokens.toLocaleString('en-US')})`
     : '';
 
   return [
     `# ${lectureTitle}`,
     ``,
-    `> **קובץ מקור:** \`${sourceFileName}\` | **משך:** ${durationLabel} | **תאריך תמלול:** ${dateStr}${tokenNote}`,
+    `> **Source:** \`${sourceFileName}\` | **Duration:** ${durationLabel} | **Date:** ${dateStr}${tokenNote}`,
     ``,
     summary.trim(),
     ``,
     `---`,
     ``,
-    `## תמלול מלא`,
+    `## Full Transcript`,
     ``,
     fullTranscript.trim(),
     ``,

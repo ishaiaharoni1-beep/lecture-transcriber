@@ -12,7 +12,7 @@ const MIN_VALID_MARKDOWN_BYTES = 80;
 export function getOutputMarkdownPath(videoPath, outputDir = null) {
   const baseName = path.basename(videoPath, path.extname(videoPath));
   const targetDir = outputDir || path.dirname(videoPath);
-  return path.join(targetDir, `${baseName} - תמלול.md`);
+  return path.join(targetDir, `${baseName} - Transcript.md`);
 }
 
 function canOpenWithoutWriteLock(filePath) {
@@ -103,7 +103,7 @@ export async function processVideoFile(
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lecture-transcriber-'));
 
   try {
-    progress?.update({ percent: 5, stage: 'מכין אודיו לתמלול...' });
+    progress?.update({ percent: 5, stage: 'Preparing audio for transcription...' });
     logger?.info(`Preparing audio for "${fileName}"...`);
     const { chunks, totalDurationSec } = await extractAudio(mediaPath, tempDir, chunkMinutes, logger);
 
@@ -113,7 +113,7 @@ export async function processVideoFile(
 
     progress?.update({
       percent: 12,
-      stage: `הוכנו ${chunks.length} מקטעי אודיו, מתחיל תמלול...`,
+      stage: `Prepared ${chunks.length} audio chunk(s), starting transcription...`,
     });
 
     const result = await transcriber.transcribeAndSummarize({
@@ -147,7 +147,7 @@ export async function processVideoFile(
       throw new Error('Final Markdown file verification failed; refusing to delete recording.');
     }
 
-    progress?.update({ percent: 98, stage: 'מעביר את קובץ ההקלטה לסל המיחזור...' });
+    progress?.update({ percent: 98, stage: 'Moving original recording to Trash...' });
     logger?.info(`Saved transcript & summary to "${mdPath}". Moving original recording to Recycle Bin...`);
     await moveToTrash(mediaPath);
     logger?.info(`Completed "${fileName}"! Recording moved safely to Recycle Bin.`);

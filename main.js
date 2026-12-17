@@ -24,7 +24,7 @@ async function ensureLaunchShortcutInWatchDir(watchDir, logger) {
   if (!watchDir) return;
   if (process.platform === 'darwin') {
     try {
-      const cmdPath = path.join(watchDir, 'הפעל תמלול.command');
+      const cmdPath = path.join(watchDir, 'Start Transcriber.command');
       const macStart = path.join(APP_DIR, 'mac_start.command');
       const content = `#!/bin/bash\n"${macStart}"\n`;
       fs.writeFileSync(cmdPath, content, { encoding: 'utf8', mode: 0o755 });
@@ -36,7 +36,7 @@ async function ensureLaunchShortcutInWatchDir(watchDir, logger) {
   }
   if (process.platform !== 'win32') return;
   try {
-    const shortcutPath = path.join(watchDir, 'הפעל תמלול.lnk').replace(/'/g, "''");
+    const shortcutPath = path.join(watchDir, 'Start Transcriber.lnk').replace(/'/g, "''");
     const vbsPath = path.join(APP_DIR, 'start_tray.vbs').replace(/'/g, "''");
     const appDirEsc = APP_DIR.replace(/'/g, "''");
 
@@ -47,12 +47,12 @@ async function ensureLaunchShortcutInWatchDir(watchDir, logger) {
       `$s.Arguments = '"${vbsPath}"';`,
       `$s.WorkingDirectory = '${appDirEsc}';`,
       `$s.IconLocation = 'shell32.dll,168';`,
-      `$s.Description = 'הפעלת שירות התמלול האוטומטי ולוח הבקרה';`,
+      `$s.Description = 'Launch Automatic Lecture Transcriber and Dashboard';`,
       `$s.Save();`,
     ].join(' ');
 
     await execFileAsync('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps]);
-    logger?.info(`Launch shortcut ready in watch folder: ${path.join(watchDir, 'הפעל תמלול.lnk')}`);
+    logger?.info(`Launch shortcut ready in watch folder: ${path.join(watchDir, 'Start Transcriber.lnk')}`);
   } catch (err) {
     logger?.warn(`Could not create launch shortcut in watch folder: ${err.message}`);
   }
@@ -63,7 +63,7 @@ async function browseWindowsFolder(initialDir) {
     try {
       const { stdout } = await execFileAsync('osascript', [
         '-e',
-        'POSIX path of (choose folder with prompt "בחר תיקיית מעקב לתמלול אוטומטי")',
+        'POSIX path of (choose folder with prompt "Select watch folder for automatic transcription")',
       ]);
       return stdout.trim() || null;
     } catch {
@@ -75,7 +75,7 @@ async function browseWindowsFolder(initialDir) {
   const ps = [
     'Add-Type -AssemblyName System.Windows.Forms;',
     '$d = New-Object System.Windows.Forms.FolderBrowserDialog;',
-    "$d.Description = 'בחר תיקיית מעקב לתמלול אוטומטי';",
+    "$d.Description = 'Select watch folder for automatic transcription';",
     safeInit ? `$d.SelectedPath = '${safeInit}';` : '',
     'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }',
   ].join(' ');
@@ -105,7 +105,7 @@ async function main() {
   const hasValidKey = Boolean(currentApiKey && currentApiKey !== 'your_gemini_api_key_here');
 
   if (!hasValidKey) {
-    logger.warn('GEMINI_API_KEY is not configured yet. Open Settings in the dashboard or run הגדרות.vbs to paste your key.');
+    logger.warn('GEMINI_API_KEY is not configured yet. Open Settings in the dashboard or run settings.vbs to paste your key.');
   }
 
   logger.info(`Transcription model: ${currentTranscribeModel} (mode: ${currentTranscribeMode})`);

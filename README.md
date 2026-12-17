@@ -1,23 +1,44 @@
-# מערכת תמלול וסיכום הרצאות אוטומטית (Windows)
+# Automatic Lecture Transcriber (Windows & macOS)
 
-שירות רקע עצמאי ב-Node.js עם אייקון במגש המערכת של Windows ולוח בקרה בעברית (RTL), ללא חלון CMD שחור.
+A lightweight, standalone Node.js background service that watches a folder for **video and audio recordings**, automatically extracts audio, transcribes them with **Google Gemini Transcribe 1** (including optional **speaker diarization**), generates a structured **Markdown summary + full transcript**, and safely moves processed recordings to the OS **Trash / Recycle Bin**.
 
-## תכונות עיקריות
-- **ווידיאו ואודיו:** תומך גם בווידיאו (`.mp4`, `.m4v`, `.mov`, `.mkv`, `.avi`, `.webm`) וגם באודיו (`.mp3`, `.wav`, `.m4a`, `.aac`, `.ogg`, `.flac`, `.opus`, `.wma`).
-- **תמלול + סיכום אוטומטי:** מתמלל באמצעות `gemini-transcribe-1`, מסכם באמצעות `gemini-3.5-flash-lite` (עם גיבוי אוטומטי ל-`gemini-3.8-flash` ו-`gemini-3.1-flash-lite`), שומר `<שם הקובץ> - תמלול.md`, ומעביר את ההקלטה המקורית לסל המיחזור.
-- **חיסכון חכם במשאבים:** נכבה אוטומטית (0% מעבד ו-0 זיכרון) לאחר **שעה ללא קבצים** בתיקייה.
-- **כפתור הפעלה ישירות בתיקיית התמלול:** נוצר אוטומטית קיצור דרך בשם **`הפעל תמלול`** בתוך תיקיית התמלול — לחיצה כפולה מפעילה מיד את הסריקה ולוח הבקרה (ללא חלון שחור).
-- **הגדרות קלות ושיתוף בטוח עם חברים:** לחץ לחיצה כפולה על **`הגדרות.vbs`** (או פתח את לשונית **⚙️ הגדרות** בלוח הבקרה) כדי להחליף מפתח API, לבחור תיקייה אחרת, או ללחוץ **"נקה מפתח לשיתוף"** לפני שליחת התיקייה למישהו אחר.
+## Features
+- **Video & Audio Support:** `.mp4`, `.m4v`, `.mov`, `.mkv`, `.avi`, `.webm`, `.mp3`, `.wav`, `.m4a`, `.aac`, `.ogg`, `.flac`, `.opus`, `.wma`.
+- **Fast Pure-JS MP4→AAC Extraction:** Splits `.mp4`/`.m4v`/`.mov`/`.m4a` into 10-minute `.aac` chunks in ~2 seconds without requiring a manual `ffmpeg` install (bundled `ffmpeg-static` fallback for other formats).
+- **3 Transcription & Speaker Diarization Modes:**
+  - `diarize_smart` *(Recommended)*: Speaker diarization + timestamps + light cleanup.
+  - `diarize_verbatim`: Word-for-word speaker diarization with timestamps.
+  - `smart`: Clean formatted prose without speaker diarization.
+- **Structured Markdown Output:** Saves `<filename> - Transcript.md` atomically with an executive summary, key topics, definitions/theorems, and full transcript in the lecture's original language.
+- **Safe Trash Handling:** Original recordings are moved to Trash / Recycle Bin *only* after the `.md` file is written and verified. On any error, the original file is preserved.
+- **Native System Tray & Live Web Dashboard:** Zero black CMD windows on Windows (`start_transcriber.vbs`), live progress bar, queue view, exact API token counters, settings panel (API key, models, folder picker), and **1-click GitHub updates** (`🔄 Check for Updates`).
+- **Resource-Friendly Idle Auto-Shutdown:** Automatically shuts down after 60 minutes with no new files (configurable). Creates a one-click **`Start Transcriber`** shortcut inside your watch folder to wake it up anytime.
 
 ---
 
-## הפעלה מהירה
-1. **התקנה ראשונית (פעם אחת):** לחץ על `install.bat`.
-2. **הפעלה ללא חלון שחור:** לחץ על **`הפעל_תמלול.vbs`** (או על **`הפעל תמלול`** בתוך תיקיית התמלול שלך).
-3. **שינוי מפתח API / תיקיית מעקב:** לחץ על **`הגדרות.vbs`** או פתח את **⚙️ הגדרות** בלוח הבקרה (`http://127.0.0.1:4789`).
-4. **הפעלה אוטומטית עם Windows (אופציונלי):** לחץ על `install_autostart.bat` (עולה שקט במגש המערכת ונכבה אוטומטית אחרי שעה אם אין קבצים).
+## Quick Start
 
-## איך לשתף את התוכנה עם חבר בלי ה-API שלך?
-1. פתח את **`הגדרות.vbs`** ולחץ **"נקה מפתח לשיתוף"** → **"שמור הגדרות"** (או פשוט מחק את המפתח בשורה `GEMINI_API_KEY=` בקובץ `.env`).
-2. שלח לחבר את התיקייה (אפשר בלי `node_modules` ו-`usage_stats.json`).
-3. החבר מריץ פעם אחת `install.bat`, פותח את `הגדרות.vbs`, מדביק את מפתח ה-API החינמי שלו ובוחר את התיקייה שלו!
+### Prerequisites
+- [Node.js LTS](https://nodejs.org/) (v20+)
+- A free [Google AI Studio Gemini API Key](https://aistudio.google.com/apikey)
+
+### Windows
+1. Download or clone this repository and double-click **`install.bat`**.
+2. Double-click **`settings.vbs`** to paste your Gemini API key, pick your watch folder, and choose your preferred models/diarization mode.
+3. Double-click **`start_transcriber.vbs`** — a blue waveform icon appears in the Windows System Tray and the live dashboard opens at `http://127.0.0.1:4789`.
+4. *(Optional)* Run **`install_autostart.bat`** to start silently on Windows boot.
+
+### macOS
+1. Right-click **`mac_install.command`** → **Open** (first time only).
+2. In the browser dashboard that opens (`http://127.0.0.1:4789`), expand **⚙️ Settings**, paste your Gemini API key, click **Browse...** to select your watch folder, and click **Save & Apply**.
+3. Use **`mac_start.command`** (or **`Start Transcriber.command`** created in your watch folder) to launch anytime, or **`mac_autostart.command`** to start on login.
+
+---
+
+## Updating
+Click **🔄 Check for Updates** in the top-right corner of the dashboard (`http://127.0.0.1:4789`). Updates download directly from GitHub while strictly preserving your `.env` file and `usage_stats.json`.
+
+## Running Tests
+```bash
+npm test
+```

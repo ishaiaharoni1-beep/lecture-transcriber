@@ -1,11 +1,11 @@
 import http from 'node:http';
 
 const DASHBOARD_HTML = `<!DOCTYPE html>
-<html lang="he" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>תמלול הרצאות אוטומטי – לוח בקרה</title>
+  <title>Lecture Transcriber – Dashboard</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -118,7 +118,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       font-size: 0.92rem;
     }
     table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-    th, td { text-align: right; padding: 10px 8px; border-bottom: 1px solid var(--card-border); }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--card-border); }
     th { color: var(--muted); font-weight: 600; }
     .badge-ok { color: var(--green); font-weight: 600; }
     .badge-err { color: var(--red); font-weight: 600; }
@@ -132,8 +132,6 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       font-size: 0.78rem;
       max-height: 260px;
       overflow: auto;
-      direction: ltr;
-      text-align: left;
       color: #cbd5e1;
       white-space: pre-wrap;
     }
@@ -145,8 +143,6 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       padding: 8px 12px;
       border-radius: 8px;
       border: 1px solid var(--card-border);
-      direction: ltr;
-      text-align: left;
       overflow-x: auto;
     }
     .error-box {
@@ -171,10 +167,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       border-radius: 8px;
       padding: 9px 12px;
       font-size: 0.9rem;
-      direction: ltr;
-      text-align: left;
     }
-    select { direction: rtl; text-align: right; }
     button {
       background: var(--accent);
       color: #0f172a;
@@ -201,28 +194,28 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 <body>
   <div class="container">
     <header>
-      <h1>🎙️ תמלול הרצאות אוטומטי</h1>
+      <h1>🎙️ Automatic Lecture Transcriber</h1>
       <div class="header-right">
         <span class="muted" id="idleCountdown"></span>
-        <button type="button" class="secondary" id="updateBtn" style="padding: 6px 12px; font-size: 0.82rem;">🔄 בדוק עדכונים</button>
+        <button type="button" class="secondary" id="updateBtn" style="padding: 6px 12px; font-size: 0.82rem;">🔄 Check for Updates</button>
         <div class="pill">
           <span id="statusDot" class="dot idle"></span>
-          <span id="statusText">מתחבר לשירות...</span>
+          <span id="statusText">Connecting...</span>
         </div>
       </div>
     </header>
 
-    <div class="path-chip" id="watchDir">תיקיית מעקב: ...</div>
+    <div class="path-chip" id="watchDir">Watch folder: ...</div>
 
     <section class="card">
       <h2>
-        <span>עיבוד נוכחי (ווידיאו ואודיו)</span>
+        <span>Current Job (Video &amp; Audio)</span>
         <span class="muted" id="elapsedText"></span>
       </h2>
-      <div id="currentFileLabel" style="font-size: 1.05rem; font-weight: 600;">אין קובץ בעיבוד כרגע – ממתין להקלטות ווידיאו או אודיו בתיקייה</div>
+      <div id="currentFileLabel" style="font-size: 1.05rem; font-weight: 600;">No active file – waiting for new video or audio recordings</div>
       <div class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
       <div class="progress-meta">
-        <span id="stageText" class="muted">פנוי</span>
+        <span id="stageText" class="muted">Idle</span>
         <span id="percentText" style="font-weight: 700;">0%</span>
       </div>
       <div id="errorBox" class="error-box" style="display:none;"></div>
@@ -230,65 +223,65 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 
     <section class="card">
       <h2>
-        <span>קבצים שזוהו וממתינים בתור</span>
-        <span class="muted" id="queueCount">0 קבצים</span>
+        <span>Queued Recordings</span>
+        <span class="muted" id="queueCount">0 files</span>
       </h2>
       <ul id="queueList" class="queue-list">
-        <li class="muted">אין קבצים ממתינים בתור כרגע.</li>
+        <li class="muted">No files waiting in queue.</li>
       </ul>
     </section>
 
     <section class="card">
       <h2>
-        <span>שימוש ב-API (טוקנים מדויקים מהשרת)</span>
+        <span>API Usage (Exact Server Token Counts)</span>
         <span class="muted" id="activeModelsLabel">gemini-transcribe-1 + gemini-3.5-flash-lite</span>
       </h2>
       <div class="stats-grid">
         <div class="stat-box">
-          <div class="stat-label">טוקנים בהרצאה הנוכחית</div>
+          <div class="stat-label">Current Lecture Tokens</div>
           <div class="stat-value" id="curTokens">0</div>
-          <div class="stat-sub" id="curTokensSub">קלט: 0 | פלט: 0</div>
+          <div class="stat-sub" id="curTokensSub">In: 0 | Out: 0</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">סה"כ טוקנים מצטבר</div>
+          <div class="stat-label">Total Cumulative Tokens</div>
           <div class="stat-value" id="totTokens">0</div>
-          <div class="stat-sub" id="totTokensSub">קלט: 0 | פלט: 0</div>
+          <div class="stat-sub" id="totTokensSub">In: 0 | Out: 0</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">בקשות API מצטברות</div>
+          <div class="stat-label">Total API Requests</div>
           <div class="stat-value" id="totRequests">0</div>
-          <div class="stat-sub">מכסה חינמית: 300/יום</div>
+          <div class="stat-sub">Free tier limit: 300/day</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">עלות משוערת (ברובד בתשלום)</div>
+          <div class="stat-label">Est. Cost (Paid Tier)</div>
           <div class="stat-value" id="totCost">$0.000</div>
-          <div class="stat-sub">0 ₪ ברובד החינמי</div>
+          <div class="stat-sub">$0 on Free Tier</div>
         </div>
       </div>
     </section>
 
     <section class="card">
       <details id="settingsDetails">
-        <summary>⚙️ הגדרות (מודלים, תיקיית מעקב, מפתח API וזמן כיבוי אוטומטי)</summary>
+        <summary>⚙️ Settings (Models, Speaker Diarization, Watch Folder &amp; API Key)</summary>
         <div class="form-grid">
           <div class="field">
-            <label>תיקיית המעקב (התיקייה החמה):</label>
+            <label>Watch Folder (Hot Folder for Video &amp; Audio):</label>
             <div class="input-row">
-              <input type="text" id="watchDirInput" placeholder="C:\\Users\\...\\תמלול" />
-              <button type="button" class="secondary" id="browseBtn">בחר תיקייה...</button>
+              <input type="text" id="watchDirInput" placeholder="C:\\path\\to\\lectures" />
+              <button type="button" class="secondary" id="browseBtn">Browse...</button>
             </div>
           </div>
 
           <div class="field">
-            <label>מפתח Gemini API (<span id="apiKeyStatus" class="muted"></span>):</label>
+            <label>Gemini API Key (<span id="apiKeyStatus" class="muted"></span>):</label>
             <div class="input-row">
-              <input type="password" id="apiKeyInput" placeholder="הדבק מפתח חדש כאן (השאר ריק כדי לשמור את הקיים)" />
-              <button type="button" class="danger" id="clearKeyBtn">נקה מפתח לפני שיתוף</button>
+              <input type="password" id="apiKeyInput" placeholder="Paste a new API key (leave blank to keep current)" />
+              <button type="button" class="danger" id="clearKeyBtn">Clear Key Before Sharing</button>
             </div>
           </div>
 
           <div class="field">
-            <label>מודל תמלול (בחר מהרשימה או הקלד שם מודל חדש):</label>
+            <label>Transcription Model (select or type any future model ID):</label>
             <div class="input-row">
               <input type="text" id="transcribeModelInput" list="transcribeModelsList" placeholder="gemini-transcribe-1" />
               <datalist id="transcribeModelsList">
@@ -300,7 +293,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           </div>
 
           <div class="field">
-            <label>מודל סיכום (בחר מהרשימה או הקלד שם מודל חדש):</label>
+            <label>Summary Model (select or type any future model ID):</label>
             <div class="input-row">
               <input type="text" id="summaryModelInput" list="summaryModelsList" placeholder="gemini-3.5-flash-lite" />
               <datalist id="summaryModelsList">
@@ -315,28 +308,28 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           </div>
 
           <div class="field">
-            <label>מצב תמלול וחלוקה לדוברים:</label>
+            <label>Transcription &amp; Speaker Diarization Mode:</label>
             <div class="input-row">
               <select id="transcribeModeSelect">
-                <option value="diarize_smart">משולב (מומלץ): חלוקה לדוברים + ניקוי קל וזיהוי מרצה/סטודנט</option>
-                <option value="diarize_verbatim">חלוקה לדוברים + חותמות זמן (verbatim מילה במילה)</option>
-                <option value="smart">תמלול חכם נקי (ללא חלוקה לדוברים)</option>
+                <option value="diarize_smart">Hybrid (Recommended): Speaker Diarization + Light Cleanup</option>
+                <option value="diarize_verbatim">Speaker Diarization + Timestamps (Verbatim)</option>
+                <option value="smart">Smart Clean Transcript (No Speaker Diarization)</option>
               </select>
             </div>
           </div>
 
           <div class="field">
-            <label>מאגר GitHub לעדכונים אוטומטיים (אופציונלי, למשל user/lecture-transcriber):</label>
+            <label>GitHub Repository for 1-Click Updates (optional, e.g. owner/repo):</label>
             <div class="input-row">
               <input type="text" id="githubRepoInput" placeholder="owner/lecture-transcriber" />
             </div>
           </div>
 
           <div class="field">
-            <label>כיבוי אוטומטי לחיסכון במשאבים לאחר (דקות ללא קבצים, 0 = ללא כיבוי):</label>
+            <label>Auto-Shutdown After Idle Minutes (0 = never stop):</label>
             <div class="input-row">
               <input type="number" id="idleMinutesInput" min="0" max="1440" value="60" style="max-width: 140px;" />
-              <button type="button" id="saveSettingsBtn">שמור והחל שינויים</button>
+              <button type="button" id="saveSettingsBtn">Save &amp; Apply</button>
             </div>
           </div>
 
@@ -346,26 +339,26 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     </section>
 
     <section class="card">
-      <h2>היסטוריית תמלולים אחרונים</h2>
+      <h2>Recent Transcriptions</h2>
       <table>
         <thead>
           <tr>
-            <th>קובץ</th>
-            <th>מצב</th>
-            <th>זמן עיבוד</th>
-            <th>טוקנים</th>
-            <th>תאריך</th>
+            <th>File</th>
+            <th>Status</th>
+            <th>Elapsed</th>
+            <th>Tokens</th>
+            <th>Date</th>
           </tr>
         </thead>
         <tbody id="historyBody">
-          <tr><td colspan="5" class="muted">עדיין לא הושלמו תמלולים.</td></tr>
+          <tr><td colspan="5" class="muted">No completed transcriptions yet.</td></tr>
         </tbody>
       </table>
     </section>
 
     <section class="card">
       <details>
-        <summary>הצג לוג מערכת חי (מתקדם)</summary>
+        <summary>Live System Log (Advanced)</summary>
         <pre id="logsPre"></pre>
       </details>
     </section>
@@ -383,66 +376,66 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         document.getElementById('idleMinutesInput').value = s.idleTimeoutMinutes ?? 60;
         document.getElementById('transcribeModelInput').value = s.transcribeModel || 'gemini-transcribe-1';
         document.getElementById('summaryModelInput').value = s.summaryModel || 'gemini-3.5-flash-lite';
-        document.getElementById('transcribeModeSelect').value = s.transcribeMode || 'smart';
+        document.getElementById('transcribeModeSelect').value = s.transcribeMode || 'diarize_smart';
         document.getElementById('githubRepoInput').value = s.githubRepo || '';
         document.getElementById('activeModelsLabel').textContent =
-          (s.transcribeModel || 'gemini-transcribe-1') + ' (' + (s.transcribeMode || 'smart') + ') + ' + (s.summaryModel || 'gemini-3.5-flash-lite');
+          (s.transcribeModel || 'gemini-transcribe-1') + ' (' + (s.transcribeMode || 'diarize_smart') + ') + ' + (s.summaryModel || 'gemini-3.5-flash-lite');
         document.getElementById('apiKeyStatus').textContent = s.hasApiKey
-          ? ('מוגדר: ' + s.maskedApiKey)
-          : 'לא מוגדר';
+          ? ('Configured: ' + s.maskedApiKey)
+          : 'Not set';
       } catch {}
     }
 
     document.getElementById('updateBtn').addEventListener('click', async () => {
       const btn = document.getElementById('updateBtn');
       btn.disabled = true;
-      btn.textContent = '🔄 בודק...';
+      btn.textContent = '🔄 Checking...';
       try {
         const res = await fetch('/api/update/check', { cache: 'no-store' });
         const d = await res.json();
         if (!res.ok || d.error) {
-          alert('שגיאה בבדיקת עדכונים: ' + (d.error || res.status));
+          alert('Update check failed: ' + (d.error || res.status));
         } else if (!d.configured) {
-          alert(d.message + '\\nניתן להגדיר מאגר GitHub בלשונית ⚙️ הגדרות.');
+          alert(d.message + '\\nYou can configure a GitHub repository in Settings.');
         } else if (!d.hasUpdate) {
-          alert('הגרסה שלך מעודכנת! (' + d.remoteCommit + ')');
-        } else if (confirm('נמצא עדכון חדש (' + d.remoteCommit + ': ' + d.commitMessage + ').\\nלהתקין עכשיו? (ה-.env וההיסטוריה שלך יישמרו!)')) {
-          btn.textContent = '⬇️ מעדכן...';
+          alert('You are up to date! (' + d.remoteCommit + ')');
+        } else if (confirm('Update available (' + d.remoteCommit + ': ' + d.commitMessage + ').\\nInstall now? Your .env and usage history will be preserved.')) {
+          btn.textContent = '⬇️ Updating...';
           const upRes = await fetch('/api/update/apply', { method: 'POST' });
           const upData = await upRes.json();
           if (upRes.ok) {
-            alert('העדכון הותקן בהצלחה (' + upData.commit + ')!\\nלהחלת השינויים: קליק ימני על האייקון הכחול -> "הפעל מחדש שירות".');
+            alert('Updated to ' + upData.commit + '!\\nRight-click the tray icon -> "Restart Service" to apply.');
           } else {
-            alert('שגיאה בהתקנת העדכון: ' + (upData.error || upRes.status));
+            alert('Update failed: ' + (upData.error || upRes.status));
           }
         }
-      } catch (e) {
-        alert('שגיאת רשת בבדיקת עדכונים.');
+      } catch {
+        alert('Network error while checking for updates.');
       } finally {
         btn.disabled = false;
-        btn.textContent = '🔄 בדוק עדכונים';
+        btn.textContent = '🔄 Check for Updates';
       }
     });
 
     document.getElementById('browseBtn').addEventListener('click', async () => {
       const msg = document.getElementById('saveMsg');
-      msg.textContent = 'פותח חלון בחירת תיקייה...';
+      msg.textContent = 'Opening folder picker...';
       try {
         const res = await fetch('/api/browse-folder', { method: 'POST' });
         const d = await res.json();
         if (d.path) {
           document.getElementById('watchDirInput').value = d.path;
-          msg.textContent = 'נבחרה תיקייה – לחץ "שמור והחל שינויים" להפעלה.';
+          msg.textContent = 'Folder selected – click "Save & Apply" to activate.';
         } else {
           msg.textContent = '';
         }
       } catch {
-        msg.textContent = 'לא ניתן לפתוח חלון בחירה; ניתן להדביק נתיב ידנית.';
+        msg.textContent = 'Could not open folder picker; you can paste the path manually.';
       }
     });
 
     document.getElementById('clearKeyBtn').addEventListener('click', async () => {
-      if (!confirm('למחוק את מפתח ה-API מקובץ .env? (שימושי לפני שיתוף התיקייה עם מישהו אחר)')) return;
+      if (!confirm('Clear GEMINI_API_KEY from .env? (Useful before sharing this folder with someone else)')) return;
       const msg = document.getElementById('saveMsg');
       const res = await fetch('/api/settings', {
         method: 'POST',
@@ -452,7 +445,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       if (res.ok) {
         document.getElementById('apiKeyInput').value = '';
         msg.style.color = '#86efac';
-        msg.textContent = 'מפתח ה-API נוקה מ-.env בהצלחה! עכשיו בטוח לשתף את התיקייה.';
+        msg.textContent = 'API key cleared from .env. Safe to share!';
         loadSettings();
       }
     });
@@ -479,12 +472,12 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       if (res.ok) {
         document.getElementById('apiKeyInput').value = '';
         msg.style.color = '#86efac';
-        msg.textContent = 'ההגדרות נשמרו והוחלו בהצלחה! (נוצר גם כפתור "הפעל תמלול" בתיקייה)';
+        msg.textContent = 'Settings saved and applied! ("Start Transcriber" shortcut updated in watch folder)';
         loadSettings();
         refresh();
       } else {
         msg.style.color = '#fca5a5';
-        msg.textContent = 'שגיאה בשמירה: ' + (d.error || res.status);
+        msg.textContent = 'Failed to save: ' + (d.error || res.status);
       }
     });
 
@@ -493,59 +486,59 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         const res = await fetch('/api/status', { cache: 'no-store' });
         const d = await res.json();
 
-        document.getElementById('watchDir').textContent = 'תיקיית מעקב: ' + (d.watchDir || '');
+        document.getElementById('watchDir').textContent = 'Watch folder: ' + (d.watchDir || '');
 
         const dot = document.getElementById('statusDot');
         const statusText = document.getElementById('statusText');
         dot.className = 'dot ' + d.state;
         if (d.state === 'processing') {
-          statusText.textContent = 'מתמלל כעת (' + Math.round(d.percent) + '%)';
-          document.title = Math.round(d.percent) + '% – ' + (d.currentFile || 'תמלול הרצאות');
+          statusText.textContent = 'Transcribing (' + Math.round(d.percent) + '%)';
+          document.title = Math.round(d.percent) + '% – ' + (d.currentFile || 'Lecture Transcriber');
         } else if (d.state === 'error') {
-          statusText.textContent = 'שגיאה בעיבוד האחרון';
-          document.title = 'שגיאה – תמלול הרצאות';
+          statusText.textContent = 'Last job failed';
+          document.title = 'Error – Lecture Transcriber';
         } else {
-          statusText.textContent = 'פעיל וממתין לקבצים';
-          document.title = 'תמלול הרצאות אוטומטי – לוח בקרה';
+          statusText.textContent = 'Active & Waiting';
+          document.title = 'Lecture Transcriber – Dashboard';
         }
 
         const idleEl = document.getElementById('idleCountdown');
         if (d.idleDeadline && d.state !== 'processing') {
           const minsLeft = Math.max(0, Math.ceil((new Date(d.idleDeadline).getTime() - Date.now()) / 60000));
-          idleEl.textContent = 'כיבוי אוטומטי בעוד ' + minsLeft + ' דק\\' ללא קבצים';
+          idleEl.textContent = 'Auto-stop in ' + minsLeft + 'm idle';
         } else {
           idleEl.textContent = '';
         }
 
         document.getElementById('currentFileLabel').textContent = d.currentFile
           ? '🎬 ' + d.currentFile
-          : 'אין קובץ בעיבוד כרגע – ממתין להקלטות ווידיאו או אודיו בתיקייה';
+          : 'No active file – waiting for new video or audio recordings';
         document.getElementById('progressBar').style.width = (d.state === 'processing' ? d.percent : 0) + '%';
         document.getElementById('percentText').textContent = (d.state === 'processing' ? Math.round(d.percent) : 0) + '%';
         document.getElementById('stageText').textContent = d.detail ? (d.stage + ' (' + d.detail + ')') : d.stage;
-        document.getElementById('elapsedText').textContent = d.state === 'processing' ? ('זמן שעבר: ' + d.elapsed) : '';
+        document.getElementById('elapsedText').textContent = d.state === 'processing' ? ('Elapsed: ' + d.elapsed) : '';
 
         const errBox = document.getElementById('errorBox');
         if (d.lastError && d.state === 'error') {
           errBox.style.display = 'block';
-          errBox.textContent = 'שגיאה ב-' + d.lastError.fileName + ': ' + d.lastError.message + ' (קובץ ההקלטה נשמר ללא מחיקה)';
+          errBox.textContent = 'Error on ' + d.lastError.fileName + ': ' + d.lastError.message + ' (original recording preserved)';
         } else {
           errBox.style.display = 'none';
         }
 
         const q = d.queue || [];
-        document.getElementById('queueCount').textContent = q.length + ' קבצים';
+        document.getElementById('queueCount').textContent = q.length + (q.length === 1 ? ' file' : ' files');
         const qList = document.getElementById('queueList');
         qList.innerHTML = q.length
-          ? q.map((name, idx) => '<li class="queue-item"><span>' + (idx + 1) + '. ' + name + '</span><span class="muted">ממתין בתור</span></li>').join('')
-          : '<li class="muted">אין קבצים ממתינים בתור כרגע.</li>';
+          ? q.map((name, idx) => '<li class="queue-item"><span>' + (idx + 1) + '. ' + name + '</span><span class="muted">Queued</span></li>').join('')
+          : '<li class="muted">No files waiting in queue.</li>';
 
         const cu = d.currentUsage || {};
         const tu = d.totalUsage || {};
         document.getElementById('curTokens').textContent = fmt(cu.totalTokens);
-        document.getElementById('curTokensSub').textContent = 'קלט: ' + fmt(cu.totalInputTokens) + ' | פלט: ' + fmt(cu.totalOutputTokens);
+        document.getElementById('curTokensSub').textContent = 'In: ' + fmt(cu.totalInputTokens) + ' | Out: ' + fmt(cu.totalOutputTokens);
         document.getElementById('totTokens').textContent = fmt(tu.totalTokens);
-        document.getElementById('totTokensSub').textContent = 'קלט: ' + fmt(tu.totalInputTokens) + ' | פלט: ' + fmt(tu.totalOutputTokens);
+        document.getElementById('totTokensSub').textContent = 'In: ' + fmt(tu.totalInputTokens) + ' | Out: ' + fmt(tu.totalOutputTokens);
         document.getElementById('totRequests').textContent = fmt(tu.apiRequests);
         document.getElementById('totCost').textContent = '$' + Number(tu.estimatedCostUsd || 0).toFixed(3);
 
@@ -553,19 +546,19 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         const tbody = document.getElementById('historyBody');
         tbody.innerHTML = hist.length
           ? hist.map((h) => {
-              const dt = new Date(h.completedAt).toLocaleString('he-IL');
+              const dt = new Date(h.completedAt).toLocaleString();
               const badge = h.status === 'completed'
-                ? '<span class="badge-ok">הושלם ✓</span>'
-                : '<span class="badge-err">שגיאה ✗</span>';
+                ? '<span class="badge-ok">Done ✓</span>'
+                : '<span class="badge-err">Error ✗</span>';
               const tok = h.usage ? fmt(h.usage.totalTokens) : '-';
               return '<tr><td>' + h.fileName + '</td><td>' + badge + '</td><td>' + (h.elapsed || '-') + '</td><td>' + tok + '</td><td class="muted">' + dt + '</td></tr>';
             }).join('')
-          : '<tr><td colspan="5" class="muted">עדיין לא הושלמו תמלולים.</td></tr>';
+          : '<tr><td colspan="5" class="muted">No completed transcriptions yet.</td></tr>';
 
         document.getElementById('logsPre').textContent = (d.recentLogs || []).join('\\n');
       } catch {
         document.getElementById('statusDot').className = 'dot error';
-        document.getElementById('statusText').textContent = 'השירות כבוי כרגע (לחץ על "הפעל תמלול" בתיקייה להפעלה מחדש)';
+        document.getElementById('statusText').textContent = 'Service stopped (click "Start Transcriber" to resume)';
       }
     }
 
@@ -653,7 +646,7 @@ export class DashboardServer {
         }
 
         if (req.url === '/api/update/check' && req.method === 'GET') {
-          const info = this.onCheckUpdate ? await this.onCheckUpdate() : { configured: false, message: 'לא זמין.' };
+          const info = this.onCheckUpdate ? await this.onCheckUpdate() : { configured: false, message: 'Updater unavailable.' };
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
           res.end(JSON.stringify(info));
           return;

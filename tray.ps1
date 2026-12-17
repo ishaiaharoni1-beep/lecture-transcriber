@@ -24,7 +24,6 @@ if (Test-Path $envFile) {
 $dashboardUrl = "http://127.0.0.1:$port"
 $statusUrl = "$dashboardUrl/api/status"
 
-# Prevent duplicate tray instances; if already running, just open the dashboard
 $createdNew = $false
 $mutex = New-Object System.Threading.Mutex($true, "Local\LectureTranscriberTrayMutex", [ref]$createdNew)
 if (-not $createdNew) {
@@ -99,7 +98,6 @@ function Stop-WatcherProcess {
 
 Start-WatcherProcess
 
-# Wait briefly for dashboard server before opening browser (only if -OpenDashboard was passed)
 if ($OpenDashboard) {
     for ($i = 0; $i -lt 20; $i++) {
         try {
@@ -114,28 +112,28 @@ if ($OpenDashboard) {
 
 $notifyIcon = New-Object System.Windows.Forms.NotifyIcon
 $notifyIcon.Icon = New-TrayIcon
-$notifyIcon.Text = "תמלול הרצאות: מופעל..."
+$notifyIcon.Text = "Lecture Transcriber: Starting..."
 $notifyIcon.Visible = $true
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
-$itemOpen = New-Object System.Windows.Forms.ToolStripMenuItem("פתח לוח בקרה (סטטוס חי)")
+$itemOpen = New-Object System.Windows.Forms.ToolStripMenuItem("Open Dashboard (Live Status)")
 $itemOpen.Font = New-Object System.Drawing.Font($itemOpen.Font, [System.Drawing.FontStyle]::Bold)
 $itemOpen.Add_Click({ Start-Process $dashboardUrl })
 
-$itemSettings = New-Object System.Windows.Forms.ToolStripMenuItem("הגדרות (מפתח API ותיקייה)")
+$itemSettings = New-Object System.Windows.Forms.ToolStripMenuItem("Settings (API Key, Models & Folder)")
 $itemSettings.Add_Click({
-    Start-Process wscript.exe "`"$(Join-Path $scriptDir 'הגדרות.vbs')`""
+    Start-Process wscript.exe "`"$(Join-Path $scriptDir 'settings.vbs')`""
 })
 
-$itemFolder = New-Object System.Windows.Forms.ToolStripMenuItem("פתח תיקיית תמלול")
+$itemFolder = New-Object System.Windows.Forms.ToolStripMenuItem("Open Watch Folder")
 $itemFolder.Add_Click({
     if (Test-Path $watchDir) {
         Start-Process explorer.exe "`"$watchDir`""
     }
 })
 
-$itemRestart = New-Object System.Windows.Forms.ToolStripMenuItem("הפעל מחדש שירות")
+$itemRestart = New-Object System.Windows.Forms.ToolStripMenuItem("Restart Service")
 $itemRestart.Add_Click({
     $script:restarting = $true
     Stop-WatcherProcess
@@ -144,7 +142,7 @@ $itemRestart.Add_Click({
     $script:restarting = $false
 })
 
-$itemExit = New-Object System.Windows.Forms.ToolStripMenuItem("יציאה")
+$itemExit = New-Object System.Windows.Forms.ToolStripMenuItem("Exit")
 $itemExit.Add_Click({
     $timer.Stop()
     Stop-WatcherProcess
@@ -172,7 +170,6 @@ $notifyIcon.Add_MouseClick({
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 3000
 $timer.Add_Tick({
-    # If node main.js exited cleanly on idle auto-shutdown, exit tray too (0 CPU / 0 RAM)
     if (-not $script:restarting -and $script:nodeProc -and $script:nodeProc.HasExited) {
         $timer.Stop()
         $notifyIcon.Visible = $false
@@ -186,17 +183,17 @@ $timer.Add_Tick({
         if ($s.watchDir) { $watchDir = $s.watchDir }
         if ($s.state -eq "processing") {
             $pct = [math]::Round([double]$s.percent)
-            $tip = "תמלול ($pct%): $($s.currentFile)"
+            $tip = "Transcribing ($pct%): $($s.currentFile)"
         } elseif ($s.state -eq "error") {
-            $tip = "תמלול הרצאות: שגיאה (לחץ לפרטים)"
+            $tip = "Lecture Transcriber: Error (click for details)"
         } else {
             $qLen = if ($s.queue) { $s.queue.Count } else { 0 }
-            $tip = if ($qLen -gt 0) { "תמלול הרצאות: $qLen קבצים בתור" } else { "תמלול הרצאות: פעיל וממתין לקבצים" }
+            $tip = if ($qLen -gt 0) { "Lecture Transcriber: $qLen file(s) queued" } else { "Lecture Transcriber: Active & waiting" }
         }
         if ($tip.Length -gt 63) { $tip = $tip.Substring(0, 60) + "..." }
         $notifyIcon.Text = $tip
     } catch {
-        $notifyIcon.Text = "תמלול הרצאות: מתחבר לשירות..."
+        $notifyIcon.Text = "Lecture Transcriber: Connecting..."
     }
 })
 $timer.Start()

@@ -17,7 +17,7 @@ export function formatElapsed(ms) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-export function notifyWindows(title, message, enabled = true) {
+export function notifyDesktop(title, message, enabled = true) {
   if (!enabled) return;
   if (process.platform === 'darwin') {
     try {
@@ -29,7 +29,7 @@ export function notifyWindows(title, message, enabled = true) {
       });
       child.unref();
     } catch {
-      // Notifications are best-effort only
+      // Best-effort notifications
     }
     return;
   }
@@ -56,9 +56,11 @@ export function notifyWindows(title, message, enabled = true) {
     });
     child.unref();
   } catch {
-    // Notifications are best-effort only
+    // Best-effort notifications
   }
 }
+
+export const notifyWindows = notifyDesktop;
 
 export class ProgressTracker {
   constructor({ watchDir = null, statsFile = null, logger = null, enableNotifications = true } = {}) {
@@ -66,12 +68,12 @@ export class ProgressTracker {
     this.statsFile = statsFile;
     this.logger = logger;
     this.enableNotifications = enableNotifications;
-    this.statusFilePath = watchDir ? path.join(watchDir, '_סטטוס_תמלול.txt') : null;
+    this.statusFilePath = watchDir ? path.join(watchDir, '_transcription_status.txt') : null;
 
-    this.state = 'idle'; // 'idle' | 'processing' | 'error'
+    this.state = 'idle'; // 'idle' | 'processing' | 'error' | 'sleeping'
     this.currentFile = null;
     this.percent = 0;
-    this.stage = 'פנוי וממתין לקבצים חדשים';
+    this.stage = 'Idle – waiting for new recordings';
     this.detail = '';
     this.startedAt = null;
     this.queue = [];
@@ -88,7 +90,7 @@ export class ProgressTracker {
 
   setWatchDir(newWatchDir) {
     this.watchDir = newWatchDir;
-    this.statusFilePath = newWatchDir ? path.join(newWatchDir, '_סטטוס_תמלול.txt') : null;
+    this.statusFilePath = newWatchDir ? path.join(newWatchDir, '_transcription_status.txt') : null;
     this.updatedAt = new Date().toISOString();
   }
 
@@ -100,15 +102,15 @@ export class ProgressTracker {
   markIdleShutdown(idleMinutes) {
     this.state = 'sleeping';
     this.idleDeadline = null;
-    this.stage = `כבוי לחיסכון במשאבים (${idleMinutes} דק' ללא קבצים)`;
+    this.stage = `Stopped to save resources (${idleMinutes} min idle)`;
     this.updatedAt = new Date().toISOString();
     const statusContent = [
       `============================================`,
-      `  סטטוס תמלול הרצאות אוטומטי`,
+      `  Automatic Lecture Transcriber Status`,
       `============================================`,
-      `מצב:           כבוי לחיסכון במשאבים (${idleMinutes} דקות ללא קבצים)`,
-      `להפעלה מחדש:   לחץ לחיצה כפולה על "הפעל תמלול" בתיקייה זו`,
-      `עודכן לאחרונה: ${new Date().toLocaleString('he-IL')}`,
+      `Status:       Stopped (${idleMinutes} minutes without new files)`,
+      `To resume:    Double-click "Start Transcriber" in this folder`,
+      `Last updated: ${new Date().toISOString()}`,
       `============================================`,
       ``,
     ].join('\n');
@@ -179,8 +181,8 @@ export class ProgressTracker {
     this.lastError = null;
     this.currentUsage = createEmptyUsage();
     this.queue = [...queueFileNames];
-    this.update({ percent: 0, stage: 'ממתין לסיום שמירת הקובץ...', queue: queueFileNames });
-    notifyWindows('התחיל תמלול הרצאה', `מתחיל לעבד את: ${fileName}`, this.enableNotifications);
+    this.update({ percent: 0, stage: 'Waiting for file write to finish...', queue: queueFileNames });
+    notifyDesktop('Lecture Transcription Started', `Processing: ${fileName}`, this.enableNotifications);
   }
 
   update({ percent, stage, detail = '', usage = null, queue = null }) {
@@ -195,22 +197,22 @@ export class ProgressTracker {
     const elapsed = this.startedAt ? formatElapsed(Date.now() - this.startedAt) : '00:00';
     const fileLabel = this.currentFile || '';
     const extra = this.detail ? ` (${this.detail})` : '';
-    const line = `${bar} | ${fileLabel} | ${this.stage}${extra} | זמן: ${elapsed}`;
+    const line = `${bar} | ${fileLabel} | ${this.stage}${extra} | Elapsed: ${elapsed}`;
 
     this.logger?.info(`PROGRESS ${line}`);
     this._setTerminalTitle(`${Math.round(this.percent)}% - ${fileLabel} | Lecture Transcriber`);
 
     const statusContent = [
       `============================================`,
-      `  סטטוס תמלול הרצאות אוטומטי`,
+      `  Automatic Lecture Transcriber Status`,
       `============================================`,
-      `קובץ נוכחי:    ${fileLabel}`,
-      `התקדמות:       ${bar}`,
-      `שלב נוכחי:     ${this.stage}${extra}`,
-      `זמן שעבר:      ${elapsed}`,
-      `ממתינים בתור:  ${this.queue.length}`,
-      `טוקנים עד כה:  ${this.currentUsage.totalTokens.toLocaleString('en-US')} (קלט: ${this.currentUsage.totalInputTokens.toLocaleString('en-US')}, פלט: ${this.currentUsage.totalOutputTokens.toLocaleString('en-US')})`,
-      `עודכן לאחרונה: ${new Date().toLocaleString('he-IL')}`,
+      `Current file: ${fileLabel}`,
+      `Progress:     ${bar}`,
+      `Stage:        ${this.stage}${extra}`,
+      `Elapsed:      ${elapsed}`,
+      `Queued:       ${this.queue.length}`,
+      `Tokens so far: ${this.currentUsage.totalTokens.toLocaleString('en-US')} (in: ${this.currentUsage.totalInputTokens.toLocaleString('en-US')}, out: ${this.currentUsage.totalOutputTokens.toLocaleString('en-US')})`,
+      `Last updated: ${new Date().toISOString()}`,
       `============================================`,
       ``,
     ].join('\n');
@@ -236,31 +238,31 @@ export class ProgressTracker {
     this._saveStats();
 
     const bar = renderProgressBar(100);
-    const tokenSummary = `טוקנים: ${finalUsage.totalTokens.toLocaleString('en-US')} (קלט: ${finalUsage.totalInputTokens.toLocaleString('en-US')}, פלט: ${finalUsage.totalOutputTokens.toLocaleString('en-US')} | ~\$${finalUsage.estimatedCostUsd.toFixed(4)} בתשלום)`;
-    this.logger?.info(`PROGRESS ${bar} | ${fileName} | הושלם! נשמר ב-"${mdFileName}" | זמן כולל: ${elapsed} | ${tokenSummary}`);
-    this._setTerminalTitle(`הושלם: ${fileName} | Lecture Transcriber`);
+    const tokenSummary = `Tokens: ${finalUsage.totalTokens.toLocaleString('en-US')} (in: ${finalUsage.totalInputTokens.toLocaleString('en-US')}, out: ${finalUsage.totalOutputTokens.toLocaleString('en-US')} | ~$${finalUsage.estimatedCostUsd.toFixed(4)} paid tier)`;
+    this.logger?.info(`PROGRESS ${bar} | ${fileName} | Done! Saved to "${mdFileName}" | Total time: ${elapsed} | ${tokenSummary}`);
+    this._setTerminalTitle(`Done: ${fileName} | Lecture Transcriber`);
 
     const statusContent = [
       `============================================`,
-      `  סטטוס תמלול הרצאות אוטומטי`,
+      `  Automatic Lecture Transcriber Status`,
       `============================================`,
-      `מצב:           פנוי (ממתין לקבצים חדשים)`,
-      `אחרון שהושלם:  ${fileName} -> ${mdFileName}`,
-      `זמן עיבוד:     ${elapsed}`,
-      `שימוש ב-API:   ${tokenSummary}`,
-      `סה"כ מצטבר:    ${this.totalUsage.totalTokens.toLocaleString('en-US')} טוקנים (${this.totalUsage.apiRequests} בקשות)`,
-      `עודכן לאחרונה: ${new Date().toLocaleString('he-IL')}`,
+      `Status:       Idle (waiting for new recordings)`,
+      `Last done:    ${fileName} -> ${mdFileName}`,
+      `Elapsed:      ${elapsed}`,
+      `API usage:    ${tokenSummary}`,
+      `Cumulative:   ${this.totalUsage.totalTokens.toLocaleString('en-US')} tokens (${this.totalUsage.apiRequests} requests)`,
+      `Last updated: ${new Date().toISOString()}`,
       `============================================`,
       ``,
     ].join('\n');
 
     this._writeStatusFile(statusContent);
-    notifyWindows('התמלול הושלם!', `נשמר: ${mdFileName}\n${tokenSummary}`, this.enableNotifications);
+    notifyDesktop('Transcription Complete!', `Saved: ${mdFileName}\nOriginal moved to Trash.`, this.enableNotifications);
 
     this.state = 'idle';
     this.currentFile = null;
     this.percent = 0;
-    this.stage = 'פנוי וממתין לקבצים חדשים';
+    this.stage = 'Idle – waiting for new recordings';
     this.detail = '';
     this.startedAt = null;
     this.currentUsage = createEmptyUsage();
@@ -269,7 +271,7 @@ export class ProgressTracker {
 
   failFile(fileName, errorMessage) {
     const elapsed = this.startedAt ? formatElapsed(Date.now() - this.startedAt) : '00:00';
-    this._setTerminalTitle(`שגיאה: ${fileName} | Lecture Transcriber`);
+    this._setTerminalTitle(`Error: ${fileName} | Lecture Transcriber`);
 
     this.history.unshift({
       status: 'failed',
@@ -283,19 +285,19 @@ export class ProgressTracker {
 
     const statusContent = [
       `============================================`,
-      `  סטטוס תמלול הרצאות אוטומטי`,
+      `  Automatic Lecture Transcriber Status`,
       `============================================`,
-      `מצב:           שגיאה בעיבוד (קובץ הווידיאו נשמר ללא מחיקה)`,
-      `קובץ:          ${fileName}`,
-      `שגיאה:         ${errorMessage}`,
-      `זמן שעבר:      ${elapsed}`,
-      `עודכן לאחרונה: ${new Date().toLocaleString('he-IL')}`,
+      `Status:       Error (original recording preserved)`,
+      `File:         ${fileName}`,
+      `Error:        ${errorMessage}`,
+      `Elapsed:      ${elapsed}`,
+      `Last updated: ${new Date().toISOString()}`,
       `============================================`,
       ``,
     ].join('\n');
 
     this._writeStatusFile(statusContent);
-    notifyWindows('שגיאה בתמלול', `לא ניתן היה לתמלל את ${fileName}. הווידיאו נשמר.`, this.enableNotifications);
+    notifyDesktop('Transcription Failed', `Could not process ${fileName}. Original file preserved.`, this.enableNotifications);
 
     this.state = 'error';
     this.lastError = { fileName, message: errorMessage, at: new Date().toISOString() };
