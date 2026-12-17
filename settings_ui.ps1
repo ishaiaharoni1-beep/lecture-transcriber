@@ -4,6 +4,21 @@ Add-Type -AssemblyName WindowsBase
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
+try {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class TaskbarIconHelper {
+    [DllImport("shell32.dll", SetLastError = true)]
+    public static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string AppID);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    public static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
+}
+"@
+    [TaskbarIconHelper]::SetCurrentProcessExplicitAppUserModelID("LectureTranscriber.Settings.App") | Out-Null
+} catch {}
+
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $envFile = Join-Path $scriptDir ".env"
 $exampleFile = Join-Path $scriptDir ".env.example"
@@ -13,7 +28,7 @@ if (-not (Test-Path $envFile) -and (Test-Path $exampleFile)) {
     Copy-Item $exampleFile $envFile
 }
 
-$appVersion = "1.2.0"
+$appVersion = "1.2.1"
 if (Test-Path $pkgFile) {
     try {
         $pkgObj = Get-Content -Raw -Encoding UTF8 $pkgFile | ConvertFrom-Json
@@ -56,7 +71,7 @@ function Save-EnvMap($path, $updates) {
     [System.IO.File]::WriteAllLines($path, $newLines, (New-Object System.Text.UTF8Encoding($false)))
 }
 
-function New-AppIconImageSource {
+function New-AppIconAssets {
     $bmp = New-Object System.Drawing.Bitmap(64, 64)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
@@ -77,7 +92,6 @@ function New-AppIconImageSource {
 
     $ms = New-Object System.IO.MemoryStream
     $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-    $bmp.Dispose()
     $ms.Position = 0
 
     $img = New-Object System.Windows.Media.Imaging.BitmapImage
@@ -87,7 +101,7 @@ function New-AppIconImageSource {
     $img.EndInit()
     $img.Freeze()
     $ms.Dispose()
-    return $img
+    return @{ Bitmap = $bmp; ImageSource = $img }
 }
 
 $envMap = Read-EnvMap $envFile
@@ -184,7 +198,7 @@ $STRINGS = @{
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Settings – Automatic Lecture Transcriber"
-        Width="660" Height="655"
+        Width="660" SizeToContent="Height"
         WindowStartupLocation="CenterScreen"
         ResizeMode="NoResize"
         Background="#0F172A"
@@ -504,9 +518,19 @@ $STRINGS = @{
 $reader = New-Object System.Xml.XmlNodeReader $xaml
 $window = [Windows.Markup.XamlReader]::Load($reader)
 
-# Apply custom blue waveform icon to Window title bar, Windows Taskbar, and header
-$appIconImg = New-AppIconImageSource
+# Apply custom blue waveform icon to Window title bar, Windows Taskbar (Win32 WM_SETICON), and header
+$iconAssets = New-AppIconAssets
+$script:appIconBitmap = $iconAssets.Bitmap
+$appIconImg = $iconAssets.ImageSource
 $window.Icon = $appIconImg
+$window.Add_SourceInitialized({
+    try {
+        $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($window)).Handle
+        $hIcon = $script:appIconBitmap.GetHicon()
+        [TaskbarIconHelper]::SendMessage($hwnd, 0x0080, [IntPtr]1, $hIcon) | Out-Null
+        [TaskbarIconHelper]::SendMessage($hwnd, 0x0080, [IntPtr]0, $hIcon) | Out-Null
+    } catch {}
+})
 
 $RootGrid         = $window.FindName("RootGrid")
 $HeaderIcon       = $window.FindName("HeaderIcon")
@@ -547,6 +571,11 @@ $script:showingKey = $false
 $script:modelsSource = "default"
 $script:modelsLiveCount = 0
 
+function Get-T {
+    if ($script:isHebrew) { return $STRINGS["he"] }
+    return $STRINGS["en"]
+}
+
 function Set-ComboModels($combo, $models, $preserveText) {
     $keep = if ($preserveText) { $preserveText } else { $combo.Text }
     $combo.Items.Clear()
@@ -565,7 +594,7 @@ $selectedModeIdx = [Array]::IndexOf($MODE_VALUES, $currentMode)
 if ($selectedModeIdx -lt 0) { $selectedModeIdx = 0 }
 
 function Update-ModelsStatusLabel {
-    $t = $STRINGS[(if ($script:isHebrew) { "he" } else { "en" })]
+    $t = Get-T
     if ($script:modelsSource -eq "live") {
         $TxtModelsStatus.Text = [string]::Format($t.ModelsLive, $script:modelsLiveCount)
         $TxtModelsStatus.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString("#4ADE80")
@@ -690,7 +719,7 @@ $LangBtn.Add_Click({
 })
 
 $BtnUpdate.Add_Click({
-    $t = $STRINGS[(if ($script:isHebrew) { "he" } else { "en" })]
+    $t = Get-T
     $BtnUpdate.IsEnabled = $false
     $BtnUpdate.Content = $t.CheckingBtn
     try {
@@ -719,7 +748,7 @@ $BtnUpdate.Add_Click({
 })
 
 $BtnToggleKey.Add_Click({
-    $t = $STRINGS[(if ($script:isHebrew) { "he" } else { "en" })]
+    $t = Get-T
     if (-not $script:showingKey) {
         $TxtApiKey.Text = $PwdApiKey.Password
         $PwdApiKey.Visibility = "Collapsed"
@@ -736,14 +765,14 @@ $BtnToggleKey.Add_Click({
 })
 
 $BtnClearKey.Add_Click({
-    $t = $STRINGS[(if ($script:isHebrew) { "he" } else { "en" })]
+    $t = Get-T
     $PwdApiKey.Password = ""
     $TxtApiKey.Text = ""
     [System.Windows.MessageBox]::Show($t.ClearedMsg, $t.ClearedTitle, "OK", "Information") | Out-Null
 })
 
 $BtnBrowse.Add_Click({
-    $t = $STRINGS[(if ($script:isHebrew) { "he" } else { "en" })]
+    $t = Get-T
     $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
     $dlg.Description = $t.BrowseDesc
     if (Test-Path $TxtDir.Text) { $dlg.SelectedPath = $TxtDir.Text }
@@ -753,7 +782,7 @@ $BtnBrowse.Add_Click({
 })
 
 $BtnSave.Add_Click({
-    $t = $STRINGS[(if ($script:isHebrew) { "he" } else { "en" })]
+    $t = Get-T
     $finalKey = if ($script:showingKey) { $TxtApiKey.Text.Trim() } else { $PwdApiKey.Password.Trim() }
     $newDir = $TxtDir.Text.Trim()
     $modeIdx = if ($CmbMode.SelectedIndex -ge 0) { $CmbMode.SelectedIndex } else { 0 }
