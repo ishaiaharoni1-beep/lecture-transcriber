@@ -1399,7 +1399,6 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       return svg;
     }
 
-    let lastIconKey = '';
     const RING_CIRCUMFERENCE = 2 * Math.PI * 18;
 
     function updateAppIconProgress(state, percent) {
@@ -1408,7 +1407,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       const isPaused = state === 'paused';
       const isActive = isProcessing || isPaused;
 
-      // 1. Update in-app header brand icon progress ring
+      // Update in-app header brand icon progress ring
       const ringEl = document.getElementById('brandRing');
       const ringFill = document.getElementById('brandRingFill');
       if (ringEl && ringFill) {
@@ -1423,25 +1422,6 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           ringFill.setAttribute('stroke-dashoffset', String(RING_CIRCUMFERENCE));
         }
       }
-
-      // 2. Update Window & Taskbar favicon via real HTTP /icon.png?s=...&p=... URL
-      // (Edge/Chrome --app mode refreshes native Windows taskbar icons from HTTP URLs, not data: URIs)
-      const bucket = isActive ? Math.max(2, Math.round(clamped / 2) * 2) : -1;
-      const key = (isActive ? state : 'idle') + ':' + bucket;
-      if (key === lastIconKey) return;
-      lastIconKey = key;
-
-      const oldLink = document.getElementById('appFavicon');
-      if (!oldLink) return;
-      const next = document.createElement('link');
-      next.id = 'appFavicon';
-      next.rel = 'icon';
-      next.type = 'image/png';
-      next.sizes = '128x128';
-      next.href = isActive
-        ? ('/icon.png?s=' + encodeURIComponent(state) + '&p=' + bucket)
-        : '/icon.png';
-      oldLink.replaceWith(next);
     }
 
     function renderSnapshot(d) {
