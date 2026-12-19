@@ -4,6 +4,7 @@ import {
   GeminiTranscriber,
   formatTimestamp,
   buildLectureMarkdown,
+  detectTranscriptLanguage,
   formatDiarizedInteraction,
   categorizeModels,
   fetchAvailableModels,
@@ -244,3 +245,41 @@ test('fetchAvailableModels returns live models on success and falls back on erro
   assert.equal(fallback.source, 'default');
   assert.deepEqual(fallback.summaryModels, DEFAULT_SUMMARY_MODELS);
 });
+
+test('Hebrew lectures automatically use Hebrew summary prompt and Hebrew Markdown headings', async () => {
+  const heTranscript = '**[00:00] Speaker 1:**\nשלום לכולם, היום נלמד על תורת המשחקים ושיווי משקל נאש בקורס שלנו.';
+  assert.equal(detectTranscriptLanguage(heTranscript), 'he');
+  assert.equal(detectTranscriptLanguage('Welcome to today\'s lecture on game theory and Nash equilibrium.'), 'en');
+
+  let capturedPrompt = '';
+  const fakeAi = {
+    models: {
+      async generateContent({ contents }) {
+        capturedPrompt = String(contents);
+        return {
+          text: '## תקציר מנהלים\nסיכום קצר בעברית.',
+          usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50 },
+        };
+      },
+    },
+  };
+
+  const tr = new GeminiTranscriber({ client: fakeAi });
+  const res = await tr.summarizeTranscript('שיעור 1', heTranscript);
+  assert.ok(capturedPrompt.includes('בעברית בלבד'));
+  assert.ok(capturedPrompt.includes('## תקציר מנהלים'));
+  assert.ok(!capturedPrompt.includes('## Executive Summary'));
+
+  const md = buildLectureMarkdown({
+    lectureTitle: 'שיעור 1',
+    sourceFileName: 'שיעור 1.mp4',
+    durationSec: 3600,
+    summary: res.text,
+    fullTranscript: heTranscript,
+    processedAt: new Date('2026-12-19T12:00:00Z'),
+  });
+  assert.ok(md.includes('## תמלול מלא'));
+  assert.ok(md.includes('**קובץ מקור:**'));
+  assert.ok(!md.includes('## Full Transcript'));
+});
+
